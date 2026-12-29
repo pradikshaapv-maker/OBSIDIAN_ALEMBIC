@@ -31,6 +31,7 @@
   const hudStage = document.getElementById('hud-stage');
   const hudVapor = document.getElementById('hud-vapor');
   const hudElixir = document.getElementById('hud-elixir');
+  const hudCrystals = document.getElementById('hud-crystals');
   const hudCombo = document.getElementById('hud-combo');
   const hudLives = document.getElementById('hud-lives');
   const hudHeat = document.getElementById('hud-heat');
@@ -77,7 +78,23 @@
   let stage = 1;
   let vaporCollected = 0;
   let elixirCount = 0;
+  let crystalsCollected = 0;
+  let bonusCollected = 0;
   let lives = 3;
+
+  // Stage collectibles: crystals and hidden bonus relics
+  let levelCollectibles = [];
+  function spawnLevelCollectibles() {
+    levelCollectibles = [
+      { kind: 'crystal', x: 165, y: GROUND_Y - 120, collected: false, phase: 0.2 },
+      { kind: 'crystal', x: 400, y: GROUND_Y - 145, collected: false, phase: 1.4 },
+      { kind: 'crystal', x: 1200, y: GROUND_Y - 145, collected: false, phase: 2.1 },
+      { kind: 'crystal', x: 1435, y: GROUND_Y - 120, collected: false, phase: 3.0 },
+      { kind: 'hidden', x: 95, y: GROUND_Y - 175, collected: false, phase: 0.8 },
+      { kind: 'hidden', x: 1505, y: GROUND_Y - 175, collected: false, phase: 2.6 },
+    ];
+  }
+  spawnLevelCollectibles();
 
   // Interactive Alembic Machine positioned at the heart of the quarry
   const VAPOR_COST = 3;
@@ -233,6 +250,7 @@
     hudStage.textContent = stage;
     hudVapor.textContent = vaporCollected;
     hudElixir.textContent = elixirCount;
+    hudCrystals.textContent = `${crystalsCollected + bonusCollected}`;
     const mult = getMultiplier();
     hudCombo.textContent = `x${mult}`;
 
@@ -296,6 +314,9 @@
     stage = startStage;
     vaporCollected = 0;
     elixirCount = 0;
+    crystalsCollected = 0;
+    bonusCollected = 0;
+    spawnLevelCollectibles();
     machine.processing = false;
     machine.progress = 0;
     machine.flashTimer = 0;
@@ -493,6 +514,7 @@
       audio.playStageUp();
       bannerText = `STAGE ${stage}`;
       bannerTimer = 1.6;
+      spawnLevelCollectibles();
       spawnParticles(player.x, player.y - 20, '#e8b95b', 20, 230);
     }
   }
@@ -926,6 +948,40 @@
       // Natural ambient cooling when idle
       machine.temp = Math.max(28, machine.temp - 10 * dt);
       updateHUD();
+    }
+
+    // Collectibles: Quarry Crystals & Hidden Bonus Relics
+    for (const c of levelCollectibles) {
+      if (c.collected) continue;
+      const cy = c.y + Math.sin(ambientTime * 3.2 + c.phase) * 7;
+      const dAlembic = Math.hypot(c.x - player.catchX, cy - player.catchY);
+      const dBody = Math.hypot(c.x - player.x, cy - (player.y - 34));
+      if (dAlembic < 46 || dBody < 34) {
+        c.collected = true;
+        if (c.kind === 'hidden') {
+          bonusCollected++;
+          const pts = 500 * getMultiplier();
+          score += pts;
+          distillGauge = Math.min(100, distillGauge + 25);
+          audio.playCatalyst();
+          spawnParticles(c.x, cy, '#fde68a', 26, 220);
+          addPopup(c.x, cy - 12, `HIDDEN RELIC +${pts}!`, '#fde68a');
+        } else {
+          crystalsCollected++;
+          const pts = 200 * getMultiplier();
+          score += pts;
+          distillGauge = Math.min(100, distillGauge + 10);
+          audio.playVaporCollect();
+          spawnParticles(c.x, cy, '#d946ef', 16, 170);
+          addPopup(c.x, cy - 10, `CRYSTAL +${pts}`, '#f0abfc');
+        }
+        if (score > bestScore) {
+          bestScore = Math.floor(score);
+          localStorage.setItem(STORAGE_KEY, String(bestScore));
+        }
+        checkStageProgression();
+        updateHUD();
+      }
     }
 
     // Update vapors & accurate collection detection (player body or held alembic)
@@ -1834,6 +1890,46 @@
     }
 
     for (const d of drops) drawDrop(d);
+
+    // Draw stage crystals & hidden bonus relics
+    for (const c of levelCollectibles) {
+      if (c.collected) continue;
+      const cy = c.y + Math.sin(ambientTime * 3.2 + c.phase) * 7;
+      ctx.save();
+      ctx.translate(c.x, cy);
+      if (c.kind === 'hidden') {
+        const shimmer = 0.4 + Math.sin(ambientTime * 4 + c.phase) * 0.35;
+        ctx.globalAlpha = shimmer;
+        ctx.fillStyle = '#fde68a';
+        ctx.shadowColor = '#f5b841';
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const ang = (i / 8) * Math.PI * 2 + ambientTime * 0.8;
+          const r = i % 2 === 0 ? 12 : 5;
+          if (i === 0) ctx.moveTo(Math.cos(ang) * r, Math.sin(ang) * r);
+          else ctx.lineTo(Math.cos(ang) * r, Math.sin(ang) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#d946ef';
+        ctx.shadowColor = '#e879f9';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.moveTo(0, -13);
+        ctx.lineTo(8, 0);
+        ctx.lineTo(0, 13);
+        ctx.lineTo(-8, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fae8ff';
+        ctx.beginPath();
+        ctx.arc(-2, -3, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     // Draw collectible glowing vapor wisps
     for (const v of vapors) {
