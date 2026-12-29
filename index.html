@@ -60,24 +60,115 @@
           </div>
         </div>
 
-        <!-- Start Overlay -->
+        <!-- Main Menu Overlay -->
         <section class="overlay" id="overlay-start">
-          <div class="overlay-card">
+          <div class="overlay-card menu-card">
             <p class="eyebrow">ARCANE DISTILLATION ARCADE</p>
             <h1 class="title">G1332<br /><span>obsisian alembic</span></h1>
             <p class="subtitle">
-              Catch falling essences to charge the obsidian vessel and chain color combos.
-              Avoid crimson dross. Unleash <strong>Obsidian Pulse</strong> at 100% charge!
+              Volcanic glass quarry edition. Distill glowing essences, master combos, and shatter crimson dross.
             </p>
+            <nav class="menu-stack" aria-label="Main menu">
+              <button class="primary-btn menu-btn" id="btn-start">PLAY</button>
+              <button class="secondary-btn menu-btn" id="btn-level-select">LEVEL SELECT</button>
+              <button class="secondary-btn menu-btn" id="btn-instructions">INSTRUCTIONS</button>
+              <button class="secondary-btn menu-btn" id="btn-settings">SETTINGS</button>
+              <button class="secondary-btn menu-btn danger-btn" id="btn-exit">EXIT</button>
+            </nav>
+          </div>
+        </section>
+
+        <!-- Level Selection Overlay -->
+        <section class="overlay hidden" id="overlay-levels">
+          <div class="overlay-card wide">
+            <p class="eyebrow">CHOOSE STARTING CHAMBER</p>
+            <h2>LEVEL SELECT</h2>
+            <div class="level-grid">
+              <button class="level-tile" data-stage="1">
+                <span class="lvl-num">01</span>
+                <strong>Quarry Rim</strong>
+                <span class="lvl-tag">Calm</span>
+              </button>
+              <button class="level-tile" data-stage="2">
+                <span class="lvl-num">02</span>
+                <strong>Crystal Vein</strong>
+                <span class="lvl-tag">Steady</span>
+              </button>
+              <button class="level-tile" data-stage="3">
+                <span class="lvl-num">03</span>
+                <strong>Magma Forge</strong>
+                <span class="lvl-tag">Brisk</span>
+              </button>
+              <button class="level-tile" data-stage="4">
+                <span class="lvl-num">04</span>
+                <strong>Glass Abyss</strong>
+                <span class="lvl-tag">Intense</span>
+              </button>
+              <button class="level-tile" data-stage="5">
+                <span class="lvl-num">05</span>
+                <strong>Core Crucible</strong>
+                <span class="lvl-tag">Master</span>
+              </button>
+            </div>
+            <button class="secondary-btn back-btn" data-back="title">BACK TO MENU</button>
+          </div>
+        </section>
+
+        <!-- Instructions Overlay -->
+        <section class="overlay hidden" id="overlay-instructions">
+          <div class="overlay-card wide">
+            <p class="eyebrow">ALCHEMIST'S GUIDE</p>
+            <h2>INSTRUCTIONS</h2>
             <div class="legend">
-              <div class="legend-item"><span class="dot aether"></span>Aether</div>
-              <div class="legend-item"><span class="dot ignis"></span>Ignis</div>
-              <div class="legend-item"><span class="dot void"></span>Void</div>
-              <div class="legend-item"><span class="dot catalyst"></span>Catalyst</div>
+              <div class="legend-item"><span class="dot aether"></span>Aether (+100)</div>
+              <div class="legend-item"><span class="dot ignis"></span>Ignis (+100)</div>
+              <div class="legend-item"><span class="dot void"></span>Void (+100)</div>
+              <div class="legend-item"><span class="dot catalyst"></span>Catalyst (+250)</div>
               <div class="legend-item"><span class="dot dross"></span>Dross (Avoid)</div>
             </div>
-            <button class="primary-btn" id="btn-start">PLAY</button>
-            <p class="controls-note">A / D · Arrow Keys · Mouse / Touch &nbsp;|&nbsp; Space: Pulse &nbsp;|&nbsp; P: Pause</p>
+            <ul class="info-list">
+              <li><strong>Color Combos:</strong> Catch matching consecutive essences for bonus points and faster Distill charge.</li>
+              <li><strong>Obsidian Pulse:</strong> When the Distill Gauge hits 100%, press <code>Space</code> or click to shatter all dross.</li>
+              <li><strong>Controls:</strong> Move with <code>A/D</code>, Arrow keys, Mouse, or Touch. Pause with <code>P</code> or <code>Esc</code>. Mute with <code>M</code>.</li>
+            </ul>
+            <button class="secondary-btn back-btn" data-back="title">BACK TO MENU</button>
+          </div>
+        </section>
+
+        <!-- Settings Overlay -->
+        <section class="overlay hidden" id="overlay-settings">
+          <div class="overlay-card compact">
+            <p class="eyebrow">PREFERENCES</p>
+            <h2>SETTINGS</h2>
+            <div class="settings-list">
+              <div class="setting-row">
+                <span>Sound Effects</span>
+                <button class="chip-btn" id="set-sfx">ON</button>
+              </div>
+              <div class="setting-row">
+                <span>Screen Shake</span>
+                <button class="chip-btn" id="set-shake">ON</button>
+              </div>
+              <div class="setting-row">
+                <span>Difficulty</span>
+                <button class="chip-btn" id="set-difficulty">NORMAL</button>
+              </div>
+              <div class="setting-row">
+                <span>High Score</span>
+                <button class="chip-btn danger-chip" id="set-reset-best">RESET</button>
+              </div>
+            </div>
+            <button class="secondary-btn back-btn" data-back="title">BACK TO MENU</button>
+          </div>
+        </section>
+
+        <!-- Exit Overlay -->
+        <section class="overlay hidden" id="overlay-exit">
+          <div class="overlay-card compact">
+            <p class="eyebrow">CHAMBER SEALED</p>
+            <h2>FAREWELL</h2>
+            <p class="subtitle">Thank you for playing <strong>G1332-obsisian alembic</strong>. You may now close this browser tab.</p>
+            <button class="primary-btn" id="btn-return-menu">RETURN TO MENU</button>
           </div>
         </section>
 
@@ -90,6 +181,7 @@
               <button class="primary-btn" id="btn-resume">RESUME</button>
               <button class="secondary-btn" id="btn-restart-pause">RESTART</button>
             </div>
+            <button class="secondary-btn back-btn" data-back="title" id="btn-menu-pause">MAIN MENU</button>
           </div>
         </section>
 
@@ -104,7 +196,10 @@
               <div><span class="sum-label">STAGE</span><strong id="go-stage">1</strong></div>
               <div><span class="sum-label">MAX COMBO</span><strong id="go-combo">x1</strong></div>
             </div>
-            <button class="primary-btn" id="btn-restart">PLAY AGAIN</button>
+            <div class="btn-row">
+              <button class="primary-btn" id="btn-restart">PLAY AGAIN</button>
+              <button class="secondary-btn" data-back="title" id="btn-menu-gameover">MENU</button>
+            </div>
             <p class="controls-note">Press Enter or Space to restart</p>
           </div>
         </section>

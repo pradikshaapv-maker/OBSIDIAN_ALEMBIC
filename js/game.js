@@ -30,14 +30,32 @@
 
   // Overlays
   const overlayStart = document.getElementById('overlay-start');
+  const overlayLevels = document.getElementById('overlay-levels');
+  const overlayInstructions = document.getElementById('overlay-instructions');
+  const overlaySettings = document.getElementById('overlay-settings');
+  const overlayExit = document.getElementById('overlay-exit');
   const overlayPause = document.getElementById('overlay-pause');
   const overlayGameOver = document.getElementById('overlay-gameover');
+  const setSfxBtn = document.getElementById('set-sfx');
+  const setShakeBtn = document.getElementById('set-shake');
+  const setDiffBtn = document.getElementById('set-difficulty');
+  const setResetBtn = document.getElementById('set-reset-best');
   const goScore = document.getElementById('go-score');
   const goBest = document.getElementById('go-best');
   const goStage = document.getElementById('go-stage');
   const goCombo = document.getElementById('go-combo');
 
   const audio = new window.AlembicAudio();
+
+  // Settings
+  const DIFFICULTIES = [
+    { key: 'NORMAL', speedMult: 1.0 },
+    { key: 'HARD', speedMult: 1.25 },
+    { key: 'MASTER', speedMult: 1.5 },
+  ];
+  let diffIndex = 0;
+  let screenShakeEnabled = true;
+  let selectedStartStage = 1;
 
   // Game state
   let mode = 'title'; // 'title' | 'playing' | 'paused' | 'gameover'
@@ -117,8 +135,17 @@
 
   function setOverlay(target) {
     overlayStart.classList.toggle('hidden', target !== 'title');
+    overlayLevels.classList.toggle('hidden', target !== 'levels');
+    overlayInstructions.classList.toggle('hidden', target !== 'instructions');
+    overlaySettings.classList.toggle('hidden', target !== 'settings');
+    overlayExit.classList.toggle('hidden', target !== 'exit');
     overlayPause.classList.toggle('hidden', target !== 'paused');
     overlayGameOver.classList.toggle('hidden', target !== 'gameover');
+  }
+
+  function showMenu(screen) {
+    mode = screen === 'title' ? 'title' : screen;
+    setOverlay(screen);
   }
 
   function updateHUD() {
@@ -171,23 +198,24 @@
   }
 
   function triggerShake(mag, duration = 0.22) {
+    if (!screenShakeEnabled) return;
     shakeMag = Math.max(shakeMag, mag);
     shakeTime = Math.max(shakeTime, duration);
   }
 
-  function resetGame() {
+  function resetGame(startStage = selectedStartStage) {
     score = 0;
-    stage = 1;
+    stage = startStage;
     lives = 3;
     combo = 0;
     maxCombo = 1;
     lastEssenceColor = null;
     distillGauge = 0;
-    stageScoreThreshold = 1500;
+    stageScoreThreshold = 1500 + (stage - 1) * 1200;
     invulnTimer = 0;
     pulseWave = null;
     spawnTimer = 0.4;
-    bannerText = 'STAGE 1';
+    bannerText = `STAGE ${stage}`;
     bannerTimer = 1.4;
     drops = [];
     particles = [];
@@ -200,9 +228,10 @@
     updateHUD();
   }
 
-  function startGame() {
+  function startGame(startStage = selectedStartStage) {
     audio.ensureContext();
-    resetGame();
+    selectedStartStage = startStage;
+    resetGame(startStage);
     mode = 'playing';
     setOverlay(null);
   }
@@ -277,7 +306,8 @@
       type = COLOR_KEYS[Math.floor(Math.random() * COLOR_KEYS.length)];
     }
 
-    const baseSpeed = 145 + stage * 22 + Math.random() * 55;
+    const diffMult = DIFFICULTIES[diffIndex].speedMult;
+    const baseSpeed = (145 + stage * 22 + Math.random() * 55) * diffMult;
     const margin = 52;
     drops.push({
       type,
@@ -1114,14 +1144,60 @@
     }
   }, { passive: true });
 
-  document.getElementById('btn-start').addEventListener('click', startGame);
-  document.getElementById('btn-restart').addEventListener('click', startGame);
+  function syncAudioButtons() {
+    const label = audio.muted ? 'OFF' : 'ON';
+    btnMute.textContent = `SFX: ${label}`;
+    setSfxBtn.textContent = label;
+  }
+
+  document.getElementById('btn-start').addEventListener('click', () => startGame(selectedStartStage));
+  document.getElementById('btn-level-select').addEventListener('click', () => showMenu('levels'));
+  document.getElementById('btn-instructions').addEventListener('click', () => showMenu('instructions'));
+  document.getElementById('btn-settings').addEventListener('click', () => showMenu('settings'));
+  document.getElementById('btn-exit').addEventListener('click', () => showMenu('exit'));
+  document.getElementById('btn-return-menu').addEventListener('click', () => showMenu('title'));
+  document.getElementById('btn-restart').addEventListener('click', () => startGame(selectedStartStage));
   document.getElementById('btn-resume').addEventListener('click', togglePause);
-  document.getElementById('btn-restart-pause').addEventListener('click', startGame);
+  document.getElementById('btn-restart-pause').addEventListener('click', () => startGame(selectedStartStage));
   btnPause.addEventListener('click', togglePause);
+
+  document.querySelectorAll('[data-back="title"]').forEach((btn) => {
+    btn.addEventListener('click', () => showMenu('title'));
+  });
+
+  document.querySelectorAll('.level-tile').forEach((tile) => {
+    tile.addEventListener('click', () => {
+      const stageNum = Number(tile.getAttribute('data-stage')) || 1;
+      startGame(stageNum);
+    });
+  });
+
+  setSfxBtn.addEventListener('click', () => {
+    audio.toggleMute();
+    syncAudioButtons();
+  });
+
+  setShakeBtn.addEventListener('click', () => {
+    screenShakeEnabled = !screenShakeEnabled;
+    setShakeBtn.textContent = screenShakeEnabled ? 'ON' : 'OFF';
+  });
+
+  setDiffBtn.addEventListener('click', () => {
+    diffIndex = (diffIndex + 1) % DIFFICULTIES.length;
+    setDiffBtn.textContent = DIFFICULTIES[diffIndex].key;
+  });
+
+  setResetBtn.addEventListener('click', () => {
+    bestScore = 0;
+    localStorage.setItem(STORAGE_KEY, '0');
+    updateHUD();
+    setResetBtn.textContent = 'CLEARED';
+    setTimeout(() => { setResetBtn.textContent = 'RESET'; }, 1200);
+  });
+
   btnMute.addEventListener('click', () => {
-    const muted = audio.toggleMute();
-    btnMute.textContent = muted ? 'SFX: OFF' : 'SFX: ON';
+    audio.toggleMute();
+    syncAudioButtons();
   });
 
   // Initial render
