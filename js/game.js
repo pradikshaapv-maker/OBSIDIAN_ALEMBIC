@@ -30,6 +30,7 @@
   const hudBest = document.getElementById('hud-best');
   const hudStage = document.getElementById('hud-stage');
   const hudVapor = document.getElementById('hud-vapor');
+  const hudElixir = document.getElementById('hud-elixir');
   const hudCombo = document.getElementById('hud-combo');
   const hudLives = document.getElementById('hud-lives');
   const hudGauge = document.getElementById('hud-gauge');
@@ -72,7 +73,19 @@
   let bestScore = Number(localStorage.getItem(STORAGE_KEY) || 0);
   let stage = 1;
   let vaporCollected = 0;
+  let elixirCount = 0;
   let lives = 3;
+
+  // Interactive Alembic Machine positioned at the heart of the quarry
+  const VAPOR_COST = 3;
+  const machine = {
+    x: WORLD_W / 2,
+    y: GROUND_Y,
+    processing: false,
+    progress: 0,
+    duration: 2.2,
+    flashTimer: 0,
+  };
   let combo = 0;
   let maxCombo = 1;
   let lastEssenceColor = null;
@@ -195,6 +208,7 @@
     hudBest.textContent = Math.floor(bestScore).toLocaleString();
     hudStage.textContent = stage;
     hudVapor.textContent = vaporCollected;
+    hudElixir.textContent = elixirCount;
     const mult = getMultiplier();
     hudCombo.textContent = `x${mult}`;
 
@@ -250,6 +264,10 @@
     score = 0;
     stage = startStage;
     vaporCollected = 0;
+    elixirCount = 0;
+    machine.processing = false;
+    machine.progress = 0;
+    machine.flashTimer = 0;
     lives = 3;
     combo = 0;
     maxCombo = 1;
@@ -321,6 +339,20 @@
     goCombo.textContent = `x${maxCombo}`;
     updateHUD();
     setOverlay('gameover');
+  }
+
+  function tryInteractMachine() {
+    if (mode !== 'playing') return false;
+    const near = Math.abs(player.x - machine.x) < 115 && player.grounded;
+    if (!near || machine.processing || vaporCollected < VAPOR_COST) return false;
+    vaporCollected -= VAPOR_COST;
+    machine.processing = true;
+    machine.progress = 0;
+    audio.playCatch(6, true);
+    spawnParticles(machine.x, machine.y - 52, '#67e8f9', 14, 150);
+    addPopup(machine.x, machine.y - 108, 'DISTILLING...', '#67e8f9');
+    updateHUD();
+    return true;
   }
 
   function triggerPulse() {
@@ -669,6 +701,45 @@
     if (vaporSpawnTimer <= 0 && vapors.length < 5) {
       spawnVapor();
       vaporSpawnTimer = 2.0 + Math.random() * 1.4;
+    }
+
+    // Update interactive Alembic Machine
+    if (machine.flashTimer > 0) machine.flashTimer = Math.max(0, machine.flashTimer - dt);
+    if (machine.processing) {
+      machine.progress += dt / machine.duration;
+      if (Math.random() < 0.38) {
+        particles.push({
+          x: machine.x + (Math.random() - 0.5) * 34,
+          y: machine.y - 68,
+          vx: (Math.random() - 0.5) * 28,
+          vy: -45 - Math.random() * 45,
+          r: 2 + Math.random() * 2.8,
+          color: Math.random() > 0.4 ? '#67e8f9' : '#fde68a',
+          life: 0.45,
+          maxLife: 0.45,
+        });
+      }
+      if (machine.progress >= 1) {
+        machine.processing = false;
+        machine.progress = 0;
+        machine.flashTimer = 0.7;
+        elixirCount++;
+        const pts = 600 * getMultiplier();
+        score += pts;
+        distillGauge = Math.min(100, distillGauge + 25);
+        if (lives < 3) lives++;
+        audio.playCatalyst();
+        spawnParticles(machine.x, machine.y - 64, '#34d399', 26, 220);
+        addPopup(machine.x, machine.y - 118, `PURE ELIXIR +${pts}!`, '#34d399');
+        bannerText = 'ELIXIR DISTILLED!';
+        bannerTimer = 1.2;
+        if (score > bestScore) {
+          bestScore = Math.floor(score);
+          localStorage.setItem(STORAGE_KEY, String(bestScore));
+        }
+        checkStageProgression();
+        updateHUD();
+      }
     }
 
     // Update vapors & accurate collection detection (player body or held alembic)
@@ -1336,6 +1407,93 @@
     ctx.restore();
   }
 
+  function drawAlembicMachine() {
+    const mx = machine.x;
+    const my = machine.y;
+    const near = mode === 'playing' && Math.abs(player.x - mx) < 115;
+    const ready = vaporCollected >= VAPOR_COST && !machine.processing;
+    const pulse = machine.processing ? 0.65 + Math.sin(ambientTime * 16) * 0.35 : 0.45 + Math.sin(ambientTime * 3) * 0.15;
+
+    ctx.save();
+    ctx.translate(mx, my);
+
+    // Base pedestal
+    ctx.fillStyle = '#1b1429';
+    ctx.fillRect(-46, -16, 92, 16);
+    ctx.strokeStyle = '#e8b95b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-46, -16, 92, 16);
+
+    // Radiant glow when processing or just completed
+    if (machine.processing || machine.flashTimer > 0) {
+      const glow = ctx.createRadialGradient(0, -52, 6, 0, -52, 74);
+      glow.addColorStop(0, machine.flashTimer > 0 ? 'rgba(52, 211, 153, 0.55)' : 'rgba(103, 232, 249, 0.45)');
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, -52, 74, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Copper condenser coil pipes
+    ctx.strokeStyle = machine.processing ? '#fde68a' : '#c89b46';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(-24, -46);
+    ctx.bezierCurveTo(-52, -52, -52, -88, 0, -88);
+    ctx.bezierCurveTo(52, -88, 52, -52, 24, -46);
+    ctx.stroke();
+
+    // Central glass boiler sphere
+    ctx.fillStyle = 'rgba(14, 10, 26, 0.88)';
+    ctx.beginPath();
+    ctx.arc(0, -48, 28, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Boiling liquid inside machine
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, -48, 25, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = machine.flashTimer > 0 ? '#34d399' : machine.processing ? '#22d3ee' : '#7c3aed';
+    ctx.globalAlpha = 0.65 + pulse * 0.25;
+    const fillH = machine.processing ? 10 + machine.progress * 38 : 20;
+    ctx.fillRect(-30, -22 - fillH, 60, fillH + 20);
+    ctx.restore();
+
+    ctx.strokeStyle = machine.processing ? '#67e8f9' : '#e8b95b';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, -48, 28, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Circular progress ring during distillation
+    if (machine.processing) {
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.arc(0, -48, 35, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * machine.progress);
+      ctx.stroke();
+    }
+
+    // Floating interaction prompt when player is nearby
+    if (near && !machine.processing) {
+      ctx.font = 'bold 12px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = ready ? '#34d399' : '#cbd5e1';
+      ctx.shadowColor = 'rgba(0,0,0,0.9)';
+      ctx.shadowBlur = 6;
+      ctx.fillText(
+        ready ? `[E] DISTILL ELIXIR (${VAPOR_COST} VAPOR)` : `NEED ${VAPOR_COST} VAPOR`,
+        0,
+        -102
+      );
+      ctx.shadowBlur = 0;
+    }
+
+    ctx.restore();
+  }
+
   function render() {
     ctx.save();
     if (shakeTime > 0) {
@@ -1349,6 +1507,8 @@
     // World-space entities translated by smooth camera
     ctx.save();
     ctx.translate(-camera.x, 0);
+
+    drawAlembicMachine();
 
     // Pulse wave ring
     if (pulseWave) {
@@ -1471,7 +1631,13 @@
     // Ignore key-repeat for single-shot actions
     if (e.repeat) return;
 
-    if (code === 'Space' || code === 'KeyE') {
+    if (code === 'KeyE') {
+      if (mode === 'title' || mode === 'gameover') {
+        startGame(selectedStartStage);
+      } else if (mode === 'playing') {
+        if (!tryInteractMachine()) triggerPulse();
+      }
+    } else if (code === 'Space') {
       if (mode === 'title' || mode === 'gameover') {
         startGame(selectedStartStage);
       } else if (mode === 'playing') {
