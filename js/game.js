@@ -189,12 +189,18 @@
 
   // Positive (+) and Negative (-) Polarity Blocks
   let polarityBlocks = [];
+  // Glowing polarity bridges activated by connected polarity block pairs
+  let polarityBridges = [];
   function resetPolarityBlocks() {
     polarityBlocks = [
-      { id: 0, x: 340, vx: 0, size: 36, polarity: 1, connected: false, pulse: 0 },
-      { id: 1, x: 520, vx: 0, size: 36, polarity: -1, connected: false, pulse: 0 },
-      { id: 2, x: 1080, vx: 0, size: 36, polarity: -1, connected: false, pulse: 0 },
-      { id: 3, x: 1260, vx: 0, size: 36, polarity: 1, connected: false, pulse: 0 },
+      { id: 0, x: 340, vx: 0, size: 36, polarity: 1, connected: false, bridgeId: 0 },
+      { id: 1, x: 520, vx: 0, size: 36, polarity: -1, connected: false, bridgeId: 0 },
+      { id: 2, x: 1080, vx: 0, size: 36, polarity: -1, connected: false, bridgeId: 1 },
+      { id: 3, x: 1260, vx: 0, size: 36, polarity: 1, connected: false, bridgeId: 1 },
+    ];
+    polarityBridges = [
+      { id: 0, x1: 230, x2: 570, y: GROUND_Y - 110, active: false, progress: 0 },
+      { id: 1, x1: 1030, x2: 1370, y: GROUND_Y - 110, active: false, progress: 0 },
     ];
   }
   resetPolarityBlocks();
@@ -545,17 +551,37 @@
     }
 
     const wasGrounded = player.grounded;
+    const prevY = player.y;
     player.vy += player.gravity * dt;
     player.y += player.vy * dt;
 
-    if (player.y >= GROUND_Y) {
-      player.y = GROUND_Y;
+    // One-way collision with activated glowing polarity bridges
+    let landedOnSurface = false;
+    if (player.vy >= 0) {
+      for (const br of polarityBridges) {
+        if (
+          br.active &&
+          br.progress > 0.7 &&
+          player.x >= br.x1 + 8 &&
+          player.x <= br.x2 - 8 &&
+          prevY <= br.y + 8 &&
+          player.y >= br.y
+        ) {
+          player.y = br.y;
+          landedOnSurface = true;
+          break;
+        }
+      }
+    }
+
+    if (landedOnSurface || player.y >= GROUND_Y) {
+      if (!landedOnSurface) player.y = GROUND_Y;
       if (!wasGrounded) {
         player.grounded = true;
         player.landTimer = 0.16;
         player.squashX = 1.22;
         player.squashY = 0.78;
-        spawnParticles(player.x, GROUND_Y, '#c4b5fd', 9, 110);
+        spawnParticles(player.x, player.y, '#c4b5fd', 9, 110);
       }
       player.vy = 0;
     } else {
@@ -750,13 +776,20 @@
               b.connected = true;
               a.vx = 0;
               b.vx = 0;
+              if (a.bridgeId === b.bridgeId) {
+                const br = polarityBridges[a.bridgeId];
+                if (br && !br.active) {
+                  br.active = true;
+                  spawnParticles((br.x1 + br.x2) * 0.5, br.y, '#22d3ee', 24, 210);
+                }
+              }
               const midX = (a.x + b.x) * 0.5;
               const pts = 400 * getMultiplier();
               score += pts;
               distillGauge = Math.min(100, distillGauge + 20);
               audio.playStageUp();
               spawnParticles(midX, GROUND_Y - 22, '#e8b95b', 20, 190);
-              addPopup(midX, GROUND_Y - 64, `POLARITY LINKED +${pts}`, '#fde68a');
+              addPopup(midX, GROUND_Y - 64, `BRIDGE ACTIVE +${pts}`, '#fde68a');
               if (score > bestScore) {
                 bestScore = Math.floor(score);
                 localStorage.setItem(STORAGE_KEY, String(bestScore));
@@ -771,6 +804,13 @@
           a.vx -= dir * push * 18;
           b.vx += dir * push * 18;
         }
+      }
+    }
+
+    // Animate active polarity bridges
+    for (const br of polarityBridges) {
+      if (br.active && br.progress < 1) {
+        br.progress = Math.min(1, br.progress + dt * 1.9);
       }
     }
 
@@ -1565,6 +1605,62 @@
     ctx.restore();
   }
 
+  function drawPolarityBridges() {
+    for (const br of polarityBridges) {
+      const span = br.x2 - br.x1;
+      const midX = (br.x1 + br.x2) * 0.5;
+      ctx.save();
+      if (!br.active) {
+        // Inactive faint outline showing where the bridge will materialize
+        ctx.strokeStyle = 'rgba(196, 181, 253, 0.22)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(br.x1, br.y);
+        ctx.lineTo(br.x2, br.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        const curHalf = span * 0.5 * br.progress;
+        const left = midX - curHalf;
+        const right = midX + curHalf;
+
+        // Soft glowing underside aura
+        const glow = ctx.createLinearGradient(0, br.y - 6, 0, br.y + 18);
+        glow.addColorStop(0, 'rgba(34, 211, 238, 0.55)');
+        glow.addColorStop(1, 'rgba(168, 85, 247, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(left, br.y, right - left, 18);
+
+        // Glowing solid energy deck
+        ctx.fillStyle = '#0e7490';
+        ctx.beginPath();
+        ctx.roundRect(left, br.y - 4, right - left, 10, 5);
+        ctx.fill();
+
+        ctx.strokeStyle = '#fde68a';
+        ctx.lineWidth = 2.2;
+        ctx.shadowColor = '#22d3ee';
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.moveTo(left + 4, br.y - 2);
+        ctx.lineTo(right - 4, br.y - 2);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Shimmering node chevrons along active bridge
+        const pulse = 0.55 + Math.sin(ambientTime * 6) * 0.35;
+        ctx.fillStyle = `rgba(255, 255, 255, ${pulse})`;
+        for (let px = left + 24; px < right - 20; px += 44) {
+          ctx.beginPath();
+          ctx.arc(px, br.y + 1, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
   function drawPolarityBlocks() {
     // Draw magnetic arcs between close opposite-polarity blocks & conduits for connected pairs
     for (let i = 0; i < polarityBlocks.length; i++) {
@@ -1645,6 +1741,7 @@
     ctx.translate(-camera.x, 0);
 
     drawAlembicMachine();
+    drawPolarityBridges();
     drawPolarityBlocks();
 
     // Pulse wave ring
