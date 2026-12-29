@@ -75,15 +75,41 @@
     liquidColor: '#a855f7',
   };
 
-  // Ambient floating runes / motes
-  const motes = Array.from({ length: 34 }, () => ({
+  // Ambient floating runes / motes / embers
+  const motes = Array.from({ length: 42 }, (_, i) => ({
     x: Math.random() * W,
     y: Math.random() * H,
-    r: 1 + Math.random() * 2.2,
-    vy: -10 - Math.random() * 18,
-    alpha: 0.15 + Math.random() * 0.4,
-    hue: Math.random() > 0.5 ? '#c4b5fd' : '#e8b95b',
+    r: 1 + Math.random() * 2.4,
+    vy: i % 3 === 0 ? -24 - Math.random() * 34 : -10 - Math.random() * 18,
+    drift: (Math.random() - 0.5) * 18,
+    alpha: 0.2 + Math.random() * 0.45,
+    hue: i % 3 === 0 ? '#ff9f43' : i % 2 === 0 ? '#c4b5fd' : '#e8b95b',
   }));
+
+  // Cooling obsidian crust plates drifting across the lava river
+  const lavaPlates = Array.from({ length: 7 }, (_, i) => ({
+    x: (i / 7) * W + Math.random() * 40,
+    w: 56 + Math.random() * 54,
+    h: 7 + Math.random() * 5,
+    speed: 10 + Math.random() * 12,
+    phase: Math.random() * Math.PI * 2,
+  }));
+
+  // Volcanic crystal clusters anchored on ledges and background walls
+  const crystalClusters = [
+    { x: 54, y: 274, scale: 0.9, hue: '#a855f7', light: '#e9d5ff', phase: 0.2 },
+    { x: 102, y: 276, scale: 0.65, hue: '#22d3ee', light: '#cffafe', phase: 1.5 },
+    { x: 842, y: 254, scale: 0.95, hue: '#22d3ee', light: '#cffafe', phase: 0.8 },
+    { x: 794, y: 258, scale: 0.7, hue: '#a855f7', light: '#e9d5ff', phase: 2.3 },
+    { x: 64, y: 468, scale: 1.05, hue: '#f5b841', light: '#fef3c7', phase: 1.1 },
+    { x: 838, y: 466, scale: 1.0, hue: '#a855f7', light: '#f3e8ff', phase: 3.1 },
+  ];
+
+  // Hanging magical laboratory lanterns
+  const lanterns = [
+    { x: 158, topY: 16, cordLen: 74, phase: 0.4 },
+    { x: 742, topY: 16, cordLen: 68, phase: 2.0 },
+  ];
 
   let drops = [];
   let particles = [];
@@ -281,12 +307,19 @@
   function update(dt) {
     ambientTime += dt;
 
-    // Update ambient motes even on title/gameover for lively canvas
+    // Update ambient motes & drifting lava plates even on title/gameover
     for (const m of motes) {
       m.y += m.vy * dt;
+      m.x += Math.sin(ambientTime * 1.4 + m.drift) * 8 * dt;
       if (m.y < -10) {
-        m.y = H + 10;
+        m.y = H - 30;
         m.x = Math.random() * W;
+      }
+    }
+    for (const plate of lavaPlates) {
+      plate.x += plate.speed * dt;
+      if (plate.x - plate.w > W + 20) {
+        plate.x = -plate.w - 20;
       }
     }
 
@@ -462,34 +495,342 @@
     }
   }
 
+  function drawCrystalCluster(c) {
+    const pulse = 0.72 + Math.sin(ambientTime * 2.2 + c.phase) * 0.28;
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.scale(c.scale, c.scale);
+
+    // Ambient radial bloom
+    const glow = ctx.createRadialGradient(0, -18, 2, 0, -18, 48);
+    glow.addColorStop(0, c.hue);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.28 * pulse;
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, -18, 48, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // 3 faceted crystal spires with 3D light/shadow sides
+    const spires = [
+      { ox: -16, h: 30, w: 9, tilt: -0.28 },
+      { ox: 14, h: 26, w: 8, tilt: 0.3 },
+      { ox: 0, h: 46, w: 12, tilt: 0.04 },
+    ];
+    for (const s of spires) {
+      ctx.save();
+      ctx.translate(s.ox, 0);
+      ctx.rotate(s.tilt);
+      // Shadow side
+      ctx.fillStyle = '#1b112c';
+      ctx.beginPath();
+      ctx.moveTo(0, -s.h);
+      ctx.lineTo(s.w, -s.h * 0.22);
+      ctx.lineTo(s.w * 0.65, 0);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fill();
+      // Lit crystal facet
+      ctx.fillStyle = c.hue;
+      ctx.beginPath();
+      ctx.moveTo(0, -s.h);
+      ctx.lineTo(-s.w, -s.h * 0.25);
+      ctx.lineTo(-s.w * 0.6, 0);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fill();
+      // Bright specular ridge
+      ctx.strokeStyle = c.light;
+      ctx.lineWidth = 1.6;
+      ctx.globalAlpha = 0.65 + pulse * 0.35;
+      ctx.beginPath();
+      ctx.moveTo(0, -s.h);
+      ctx.lineTo(0, -s.h * 0.12);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawObsidianPlatform(x, y, w, h, alignRight) {
+    ctx.save();
+    // Underside drop shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.beginPath();
+    ctx.moveTo(x + 8, y + h);
+    ctx.lineTo(x + w - 8, y + h);
+    ctx.lineTo(x + w - 22, y + h + 26);
+    ctx.lineTo(x + 22, y + h + 26);
+    ctx.closePath();
+    ctx.fill();
+
+    // Main faceted obsidian block
+    const bodyGrad = ctx.createLinearGradient(x, y, x, y + h + 18);
+    bodyGrad.addColorStop(0, '#2a203e');
+    bodyGrad.addColorStop(0.45, '#130e1f');
+    bodyGrad.addColorStop(1, '#3b1518'); // warm lava bounce at bottom
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w, y);
+    ctx.lineTo(x + w - (alignRight ? 0 : 18), y + h + 12);
+    ctx.lineTo(x + (alignRight ? 18 : 0), y + h + 12);
+    ctx.closePath();
+    ctx.fill();
+
+    // Top glass bevel rim light
+    ctx.fillStyle = '#4c3a6e';
+    ctx.fillRect(x, y, w, 5);
+    ctx.strokeStyle = 'rgba(232, 185, 91, 0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x, y + 1);
+    ctx.lineTo(x + w, y + 1);
+    ctx.stroke();
+
+    // Glowing bottom rim from lava reflection
+    ctx.strokeStyle = 'rgba(255, 120, 48, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x + (alignRight ? 18 : 0), y + h + 11);
+    ctx.lineTo(x + w - (alignRight ? 0 : 18), y + h + 11);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawLabApparatus(x, y, flip) {
+    const bubble = (ambientTime * 40) % 18;
+    ctx.save();
+    ctx.translate(x, y);
+    if (flip) ctx.scale(-1, 1);
+
+    // Brass stand
+    ctx.strokeStyle = '#c89b46';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-22, 0);
+    ctx.lineTo(22, 0);
+    ctx.moveTo(-14, 0);
+    ctx.lineTo(-14, -44);
+    ctx.lineTo(8, -44);
+    ctx.stroke();
+
+    // Glass alembic flask
+    ctx.fillStyle = 'rgba(18, 13, 30, 0.8)';
+    ctx.beginPath();
+    ctx.arc(8, -16, 15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glowing liquid inside
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(8, -16, 13, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = flip ? 'rgba(34, 211, 238, 0.72)' : 'rgba(168, 85, 247, 0.72)';
+    ctx.fillRect(-8, -16, 32, 24);
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.beginPath();
+    ctx.arc(5, -6 - bubble, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(220, 210, 255, 0.55)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(8, -16, 15, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawLantern(l) {
+    const sway = Math.sin(ambientTime * 1.3 + l.phase) * 0.08;
+    const flicker = 0.85 + Math.sin(ambientTime * 9 + l.phase * 3) * 0.15;
+    ctx.save();
+    ctx.translate(l.x, l.topY);
+    ctx.rotate(sway);
+
+    // Chain
+    ctx.strokeStyle = 'rgba(214, 174, 96, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, l.cordLen);
+    ctx.stroke();
+
+    // Warm halo
+    const halo = ctx.createRadialGradient(0, l.cordLen + 10, 2, 0, l.cordLen + 10, 62);
+    halo.addColorStop(0, `rgba(255, 196, 92, ${0.42 * flicker})`);
+    halo.addColorStop(1, 'rgba(255, 120, 40, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, l.cordLen + 10, 62, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brass cage
+    ctx.fillStyle = '#e8b95b';
+    ctx.fillRect(-7, l.cordLen, 14, 3);
+    ctx.fillRect(-6, l.cordLen + 18, 12, 3);
+    ctx.fillStyle = `rgba(255, 224, 140, ${0.9 * flicker})`;
+    ctx.fillRect(-5, l.cordLen + 3, 10, 15);
+    ctx.restore();
+  }
+
   function drawBackground() {
-    const bg = ctx.createRadialGradient(W / 2, H * 0.25, 40, W / 2, H * 0.5, W * 0.72);
-    bg.addColorStop(0, '#1d1433');
-    bg.addColorStop(0.55, '#0d0917');
-    bg.addColorStop(1, '#06050a');
+    // 1. Deep volcanic cavern sky gradient
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#090612');
+    bg.addColorStop(0.35, '#19102e');
+    bg.addColorStop(0.76, '#231126');
+    bg.addColorStop(1, '#3d1216');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle arcane grid / alchemical rings
+    // 2. Volumetric light shafts from cavern ceiling
     ctx.save();
-    ctx.strokeStyle = 'rgba(214, 174, 96, 0.06)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(W / 2, H * 0.44, 185, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(W / 2, H * 0.44, 245, 0, Math.PI * 2);
-    ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      const sx = W * (0.28 + i * 0.22);
+      const rayGrad = ctx.createLinearGradient(sx, 0, sx + 40, H * 0.78);
+      rayGrad.addColorStop(0, 'rgba(168, 85, 247, 0.11)');
+      rayGrad.addColorStop(0.6, 'rgba(232, 185, 91, 0.04)');
+      rayGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = rayGrad;
+      ctx.beginPath();
+      ctx.moveTo(sx - 38, 0);
+      ctx.lineTo(sx + 38, 0);
+      ctx.lineTo(sx + 135, H * 0.8);
+      ctx.lineTo(sx - 105, H * 0.8);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
 
-    // Overhead crucible silhouette
-    ctx.strokeStyle = 'rgba(232, 185, 91, 0.22)';
+    // 3. Far quarry canyon ridges
+    ctx.fillStyle = '#120c1f';
     ctx.beginPath();
-    ctx.moveTo(0, 14);
-    ctx.lineTo(W, 14);
+    ctx.moveTo(0, H);
+    ctx.lineTo(0, 190);
+    ctx.lineTo(130, 140);
+    ctx.lineTo(250, 235);
+    ctx.lineTo(390, 175);
+    ctx.lineTo(520, 220);
+    ctx.lineTo(660, 150);
+    ctx.lineTo(790, 200);
+    ctx.lineTo(W, 130);
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing magma fissures in the distant quarry wall
+    ctx.save();
+    const fissureGlow = 0.45 + Math.sin(ambientTime * 2.5) * 0.2;
+    ctx.strokeStyle = `rgba(255, 110, 40, ${fissureGlow})`;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = '#ff5a1f';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(220, 290);
+    ctx.lineTo(245, 345);
+    ctx.lineTo(228, 410);
+    ctx.moveTo(675, 250);
+    ctx.lineTo(652, 325);
+    ctx.lineTo(672, 395);
     ctx.stroke();
     ctx.restore();
 
-    // Ambient motes
+    // 4. Magical laboratory archways & rotating arcane rune circle
+    ctx.save();
+    ctx.strokeStyle = 'rgba(214, 174, 96, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(W / 2, H * 0.45, 165, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([10, 14]);
+    ctx.save();
+    ctx.translate(W / 2, H * 0.45);
+    ctx.rotate(ambientTime * 0.12);
+    ctx.strokeStyle = 'rgba(168, 85, 247, 0.2)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 198, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // 5. Overhead crucible iron beam
+    ctx.fillStyle = '#120d1c';
+    ctx.fillRect(0, 0, W, 16);
+    ctx.strokeStyle = 'rgba(232, 185, 91, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 16);
+    ctx.lineTo(W, 16);
+    ctx.stroke();
+
+    // Hanging laboratory lanterns
+    for (const l of lanterns) drawLantern(l);
+
+    // 6. Side 3D obsidian platforms & lab apparatus
+    drawObsidianPlatform(0, 274, 138, 22, false);
+    drawObsidianPlatform(W - 144, 254, 144, 22, true);
+    drawObsidianPlatform(0, 466, 128, 24, false);
+    drawObsidianPlatform(W - 128, 464, 128, 24, true);
+
+    drawLabApparatus(78, 274, false);
+    drawLabApparatus(W - 82, 254, true);
+
+    // 7. Glowing volcanic crystal clusters
+    for (const c of crystalClusters) drawCrystalCluster(c);
+
+    // 8. Animated molten lava river at bottom foreground
+    const lavaY = H - 38;
+    const lavaGlow = ctx.createLinearGradient(0, lavaY - 65, 0, H);
+    lavaGlow.addColorStop(0, 'rgba(255, 90, 20, 0)');
+    lavaGlow.addColorStop(0.55, 'rgba(255, 90, 20, 0.24)');
+    lavaGlow.addColorStop(1, 'rgba(255, 130, 30, 0.55)');
+    ctx.fillStyle = lavaGlow;
+    ctx.fillRect(0, lavaY - 65, W, 103);
+
+    const lavaBody = ctx.createLinearGradient(0, lavaY, 0, H);
+    lavaBody.addColorStop(0, '#ff9f1c');
+    lavaBody.addColorStop(0.35, '#ff4d1a');
+    lavaBody.addColorStop(1, '#7a1010');
+    ctx.fillStyle = lavaBody;
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 30) {
+      const wave = Math.sin(x * 0.02 + ambientTime * 2.8) * 3.5 + Math.cos(x * 0.045 - ambientTime * 1.9) * 2;
+      ctx.lineTo(x, lavaY + wave);
+    }
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bright molten crest highlight
+    ctx.strokeStyle = 'rgba(255, 240, 170, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 30) {
+      const wave = Math.sin(x * 0.02 + ambientTime * 2.8) * 3.5 + Math.cos(x * 0.045 - ambientTime * 1.9) * 2;
+      if (x === 0) ctx.moveTo(x, lavaY + wave);
+      else ctx.lineTo(x, lavaY + wave);
+    }
+    ctx.stroke();
+
+    // Drifting cooling obsidian crust plates
+    ctx.fillStyle = '#1b0e16';
+    for (const plate of lavaPlates) {
+      const py = lavaY + 8 + Math.sin(ambientTime * 2 + plate.phase) * 2.2;
+      ctx.beginPath();
+      ctx.roundRect(plate.x, py, plate.w, plate.h, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 160, 60, 0.4)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // 9. Ambient floating runes / rising lava embers
     for (const m of motes) {
       ctx.save();
       ctx.globalAlpha = m.alpha;
