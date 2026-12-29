@@ -78,19 +78,37 @@
   let bannerTimer = 0;
 
   // Input state
-  const keys = { left: false, right: false };
+  const keys = { left: false, right: false, jump: false };
   let pointerTargetX = null;
 
-  // Player vessel (Obsidian Alembic)
+  // Player (Animated Alchemist carrying the Obsidian Alembic)
+  const GROUND_Y = H - 58;
   const player = {
     x: W / 2,
-    y: H - 86,
+    y: GROUND_Y,
     vx: 0,
-    width: 84,
+    vy: 0,
+    facing: 1,
+    grounded: true,
+    animState: 'idle', // 'idle' | 'walk' | 'jump' | 'land'
+    walkCycle: 0,
+    landTimer: 0,
+    squashX: 1,
+    squashY: 1,
+    width: 82,
     height: 62,
-    speed: 560,
+    maxSpeed: 420,
+    accel: 2400,
+    friction: 1900,
+    jumpForce: -560,
+    gravity: 1450,
     slosh: 0,
     liquidColor: '#a855f7',
+    // Dynamic catch hitbox (alembic bowl held above head)
+    catchX: W / 2,
+    catchY: GROUND_Y - 78,
+    catchHalfW: 40,
+    catchHalfH: 24,
   };
 
   // Ambient floating runes / motes / embers
@@ -221,9 +239,20 @@
     particles = [];
     popups = [];
     player.x = W / 2;
+    player.y = GROUND_Y;
     player.vx = 0;
+    player.vy = 0;
+    player.facing = 1;
+    player.grounded = true;
+    player.animState = 'idle';
+    player.walkCycle = 0;
+    player.landTimer = 0;
+    player.squashX = 1;
+    player.squashY = 1;
     player.slosh = 0;
     player.liquidColor = '#a855f7';
+    player.catchX = player.x;
+    player.catchY = player.y - 78;
     pointerTargetX = null;
     updateHUD();
   }
@@ -365,30 +394,96 @@
       bannerTimer = Math.max(0, bannerTimer - dt);
     }
 
-    // Player horizontal movement
+    // Smooth horizontal movement with acceleration & friction
     let moveDir = 0;
     if (keys.left) moveDir -= 1;
     if (keys.right) moveDir += 1;
 
+    const airControl = player.grounded ? 1 : 0.72;
     if (moveDir !== 0) {
       pointerTargetX = null;
-      player.vx = moveDir * player.speed;
-      player.x += player.vx * dt;
+      player.vx += moveDir * player.accel * airControl * dt;
+      player.vx = Math.max(-player.maxSpeed, Math.min(player.maxSpeed, player.vx));
+      player.facing = moveDir;
     } else if (pointerTargetX !== null) {
       const dx = pointerTargetX - player.x;
-      const step = Math.max(-player.speed * 1.25 * dt, Math.min(player.speed * 1.25 * dt, dx));
-      player.vx = step / Math.max(dt, 0.001);
-      player.x += step;
+      if (Math.abs(dx) > 4) {
+        const desired = Math.max(-player.maxSpeed, Math.min(player.maxSpeed, dx * 6));
+        player.vx += (desired - player.vx) * Math.min(1, dt * 12);
+        player.facing = desired >= 0 ? 1 : -1;
+      } else {
+        player.vx *= Math.pow(0.01, dt);
+      }
     } else {
-      player.vx *= Math.pow(0.001, dt);
+      const decel = player.friction * airControl * dt;
+      if (Math.abs(player.vx) <= decel) player.vx = 0;
+      else player.vx -= Math.sign(player.vx) * decel;
     }
 
-    const halfW = player.width / 2 + 10;
-    player.x = Math.max(halfW, Math.min(W - halfW, player.x));
+    player.x += player.vx * dt;
+    const halfW = 46;
+    if (player.x < halfW) {
+      player.x = halfW;
+      player.vx = Math.max(0, player.vx);
+    } else if (player.x > W - halfW) {
+      player.x = W - halfW;
+      player.vx = Math.min(0, player.vx);
+    }
+
+    // Jumping & Gravity
+    if (keys.jump && player.grounded) {
+      player.vy = player.jumpForce;
+      player.grounded = false;
+      player.squashX = 0.82;
+      player.squashY = 1.2;
+      spawnParticles(player.x, GROUND_Y, '#e8b95b', 7, 90);
+    }
+
+    const wasGrounded = player.grounded;
+    player.vy += player.gravity * dt;
+    player.y += player.vy * dt;
+
+    if (player.y >= GROUND_Y) {
+      player.y = GROUND_Y;
+      if (!wasGrounded) {
+        player.grounded = true;
+        player.landTimer = 0.16;
+        player.squashX = 1.22;
+        player.squashY = 0.78;
+        spawnParticles(player.x, GROUND_Y, '#c4b5fd', 9, 110);
+      }
+      player.vy = 0;
+    } else {
+      player.grounded = false;
+    }
+
+    // Animation state machine
+    if (!player.grounded) {
+      player.animState = 'jump';
+    } else if (player.landTimer > 0) {
+      player.landTimer = Math.max(0, player.landTimer - dt);
+      player.animState = 'land';
+    } else if (Math.abs(player.vx) > 22) {
+      player.animState = 'walk';
+      player.walkCycle += (Math.abs(player.vx) / 68) * dt * 2.2;
+    } else {
+      player.animState = 'idle';
+    }
+
+    // Smooth squash-and-stretch recovery
+    player.squashX += (1 - player.squashX) * Math.min(1, dt * 14);
+    player.squashY += (1 - player.squashY) * Math.min(1, dt * 14);
+
+    // Update dynamic Alembic catch hitbox above the Alchemist
+    const bobOffset =
+      player.animState === 'walk' ? Math.abs(Math.sin(player.walkCycle)) * -5 :
+      player.animState === 'idle' ? Math.sin(ambientTime * 3.4) * 2.5 : 0;
+    player.catchX = player.x;
+    player.catchY = player.y - 78 * player.squashY + bobOffset;
 
     // Sloshing liquid physics
-    const targetSlosh = Math.max(-0.4, Math.min(0.4, -player.vx / 1400));
-    player.slosh += (targetSlosh - player.slosh) * Math.min(1, dt * 8);
+    const targetSlosh = Math.max(-0.4, Math.min(0.4, -player.vx / 1100));
+    player.slosh += (targetSlosh - player.slosh) * Math.min(1, dt * 9);
 
     // Spawner
     spawnTimer -= dt;
@@ -408,19 +503,20 @@
       }
     }
 
-    // Update drops & collisions
-    const catchTop = player.y - player.height / 2;
-    const catchBottom = player.y + player.height / 2 - 6;
-    const catchHalfW = player.width / 2 + 6;
+    // Update drops & accurate circle-vs-AABB collision with the held Alembic
+    const catchLeft = player.catchX - player.catchHalfW;
+    const catchRight = player.catchX + player.catchHalfW;
+    const catchTop = player.catchY - player.catchHalfH;
+    const catchBottom = player.catchY + player.catchHalfH;
 
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
       if (d.magnetized) {
-        const dx = player.x - d.x;
-        const dy = player.y - 16 - d.y;
+        const dx = player.catchX - d.x;
+        const dy = player.catchY - d.y;
         const dist = Math.hypot(dx, dy) || 1;
-        d.x += (dx / dist) * 580 * dt;
-        d.y += (dy / dist) * 580 * dt;
+        d.x += (dx / dist) * 620 * dt;
+        d.y += (dy / dist) * 620 * dt;
       } else {
         d.x += d.vx * dt;
         d.y += d.vy * dt;
@@ -428,11 +524,13 @@
       }
       d.rot += d.rotSpeed * dt;
 
-      // Check collision with vessel
-      const hitX = Math.abs(d.x - player.x) < catchHalfW + d.r * 0.5;
-      const hitY = d.y + d.r * 0.5 >= catchTop && d.y - d.r * 0.5 <= catchBottom;
+      // Closest-point circle vs Alembic box collision
+      const closestX = Math.max(catchLeft, Math.min(d.x, catchRight));
+      const closestY = Math.max(catchTop, Math.min(d.y, catchBottom));
+      const hitDistSq = (d.x - closestX) ** 2 + (d.y - closestY) ** 2;
+      const hit = hitDistSq <= (d.r * 0.92) ** 2;
 
-      if (hitX && hitY) {
+      if (hit) {
         const meta = ESSENCE_TYPES[d.type];
         if (d.type === 'dross') {
           if (invulnTimer <= 0) {
@@ -813,7 +911,21 @@
     // 7. Glowing volcanic crystal clusters
     for (const c of crystalClusters) drawCrystalCluster(c);
 
-    // 8. Animated molten lava river at bottom foreground
+    // 8. Obsidian Quarry Bridge (player ground plane)
+    const bridgeGrad = ctx.createLinearGradient(0, GROUND_Y, 0, GROUND_Y + 22);
+    bridgeGrad.addColorStop(0, '#3a2b57');
+    bridgeGrad.addColorStop(0.5, '#191128');
+    bridgeGrad.addColorStop(1, '#421519');
+    ctx.fillStyle = bridgeGrad;
+    ctx.fillRect(0, GROUND_Y, W, 22);
+    ctx.strokeStyle = 'rgba(232, 185, 91, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y);
+    ctx.lineTo(W, GROUND_Y);
+    ctx.stroke();
+
+    // 9. Animated molten lava river at bottom foreground
     const lavaY = H - 38;
     const lavaGlow = ctx.createLinearGradient(0, lavaY - 65, 0, H);
     lavaGlow.addColorStop(0, 'rgba(255, 90, 20, 0)');
@@ -939,24 +1051,106 @@
     const blink = invulnTimer > 0 && Math.floor(invulnTimer * 14) % 2 === 0;
     if (blink) return;
 
+    // Ground contact shadow on the obsidian bridge
+    const heightRatio = Math.max(0.25, 1 - (GROUND_Y - player.y) / 220);
+    ctx.save();
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.48 * heightRatio})`;
+    ctx.beginPath();
+    ctx.ellipse(player.x, GROUND_Y + 2, 26 * heightRatio, 6 * heightRatio, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const walk = player.animState === 'walk';
+    const jump = player.animState === 'jump';
+    const stride = walk ? Math.sin(player.walkCycle) : 0;
+    const breath = player.animState === 'idle' ? Math.sin(ambientTime * 3.4) * 2.2 : 0;
+
+    // Draw Alchemist Character
     ctx.save();
     ctx.translate(player.x, player.y);
+    ctx.scale(player.squashX * player.facing, player.squashY);
 
-    // Subtle levitation glow beneath vessel
-    const underGlow = ctx.createRadialGradient(0, 26, 4, 0, 26, 52);
-    underGlow.addColorStop(0, distillGauge >= 100 ? 'rgba(232, 185, 91, 0.55)' : 'rgba(168, 85, 247, 0.35)');
-    underGlow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = underGlow;
+    // Trailing cloak behind character
+    const cloakFlutter = Math.sin(ambientTime * (walk ? 11 : 4)) * (walk ? 6 : 2.5) + (jump ? 8 : 0);
+    ctx.fillStyle = '#3b1f63';
     ctx.beginPath();
-    ctx.ellipse(0, 28, 52, 14, 0, 0, Math.PI * 2);
+    ctx.moveTo(-8, -42 + breath);
+    ctx.lineTo(-22 - Math.abs(cloakFlutter) * 0.4, -4 + (jump ? -8 : 0));
+    ctx.lineTo(4, -6);
+    ctx.closePath();
     ctx.fill();
+
+    // Legs / Boots
+    const legA = jump ? -6 : stride * 10;
+    const legB = jump ? 6 : -stride * 10;
+    ctx.strokeStyle = '#1b1429';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-5, -16);
+    ctx.lineTo(-5 + legA, -2);
+    ctx.moveTo(5, -16);
+    ctx.lineTo(5 + legB, -2);
+    ctx.stroke();
+
+    // Gold boot cuffs
+    ctx.fillStyle = '#e8b95b';
+    ctx.fillRect(-9 + legA, -6, 8, 4);
+    ctx.fillRect(1 + legB, -6, 8, 4);
+
+    // Torso / Alchemist coat
+    ctx.fillStyle = '#5b2d91';
+    ctx.beginPath();
+    ctx.moveTo(-12, -42 + breath);
+    ctx.lineTo(12, -42 + breath);
+    ctx.lineTo(15, -14);
+    ctx.lineTo(-15, -14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#e8b95b';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Raised arms holding the Obsidian Alembic overhead
+    ctx.strokeStyle = '#c4b5fd';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(-10, -38 + breath);
+    ctx.lineTo(-22, -62 + breath * 0.6);
+    ctx.moveTo(10, -38 + breath);
+    ctx.lineTo(22, -62 + breath * 0.6);
+    ctx.stroke();
+
+    // Head & Alchemist Hood
+    ctx.fillStyle = '#1a112b';
+    ctx.beginPath();
+    ctx.arc(0, -52 + breath, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e8b95b';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Glowing arcane eyes
+    ctx.fillStyle = distillGauge >= 100 ? '#f0c975' : '#22d3ee';
+    ctx.shadowColor = ctx.fillStyle;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(4, -52 + breath, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.restore();
+
+    // Draw the Obsidian Alembic vessel held aloft at the exact catch hitbox
+    ctx.save();
+    ctx.translate(player.catchX, player.catchY);
 
     // Vessel glass body silhouette
     ctx.beginPath();
     ctx.moveTo(-34, -22);
     ctx.lineTo(-42, 6);
-    ctx.quadraticCurveTo(-40, 28, 0, 28);
-    ctx.quadraticCurveTo(40, 28, 42, 6);
+    ctx.quadraticCurveTo(-40, 26, 0, 26);
+    ctx.quadraticCurveTo(40, 26, 42, 6);
     ctx.lineTo(34, -22);
     ctx.closePath();
 
@@ -964,11 +1158,11 @@
     ctx.save();
     ctx.clip();
     ctx.fillStyle = 'rgba(24, 18, 38, 0.85)';
-    ctx.fillRect(-50, -30, 100, 66);
+    ctx.fillRect(-50, -30, 100, 64);
 
-    const fillLevel = 24 - (distillGauge / 100) * 34;
+    const fillLevel = 22 - (distillGauge / 100) * 34;
     ctx.fillStyle = player.liquidColor;
-    ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = 0.78;
     ctx.beginPath();
     const sloshOffset = player.slosh * 22 + Math.sin(ambientTime * 5) * 2;
     ctx.moveTo(-50, fillLevel + sloshOffset);
@@ -986,8 +1180,15 @@
     ctx.shadowBlur = distillGauge >= 100 ? 18 : 10;
     ctx.stroke();
 
-    // Brass collar / flared rim
+    // Warm lava bounce rim highlight on bottom curve
     ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255, 130, 50, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.quadraticCurveTo(0, 26, 26, 22);
+    ctx.stroke();
+
+    // Brass collar / flared rim
     ctx.strokeStyle = '#e8b95b';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -996,7 +1197,7 @@
     ctx.stroke();
 
     // Glass specular highlight
-    ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.34)';
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1088,6 +1289,10 @@
     const code = e.code;
     if (code === 'ArrowLeft' || code === 'KeyA') keys.left = true;
     if (code === 'ArrowRight' || code === 'KeyD') keys.right = true;
+    if (code === 'ArrowUp' || code === 'KeyW') {
+      e.preventDefault();
+      keys.jump = true;
+    }
 
     if (code === 'Space') {
       e.preventDefault();
@@ -1115,6 +1320,7 @@
   window.addEventListener('keyup', (e) => {
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
     if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+    if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.jump = false;
   });
 
   function updatePointer(clientX) {
