@@ -16,6 +16,14 @@
   const ctx = canvas.getContext('2d');
   const W = canvas.width;
   const H = canvas.height;
+  const WORLD_W = 1600;
+
+  // Smooth camera system
+  const camera = {
+    x: (WORLD_W - W) / 2,
+    y: 0,
+    lookAhead: 0,
+  };
 
   // HUD elements
   const hudScore = document.getElementById('hud-score');
@@ -93,7 +101,7 @@
   // Player (Animated Alchemist carrying the Obsidian Alembic)
   const GROUND_Y = H - 58;
   const player = {
-    x: W / 2,
+    x: WORLD_W / 2,
     y: GROUND_Y,
     vx: 0,
     vy: 0,
@@ -114,15 +122,15 @@
     slosh: 0,
     liquidColor: '#a855f7',
     // Dynamic catch hitbox (alembic bowl held above head)
-    catchX: W / 2,
+    catchX: WORLD_W / 2,
     catchY: GROUND_Y - 78,
     catchHalfW: 40,
     catchHalfH: 24,
   };
 
   // Ambient floating runes / motes / embers
-  const motes = Array.from({ length: 42 }, (_, i) => ({
-    x: Math.random() * W,
+  const motes = Array.from({ length: 58 }, (_, i) => ({
+    x: Math.random() * WORLD_W,
     y: Math.random() * H,
     r: 1 + Math.random() * 2.4,
     vy: i % 3 === 0 ? -24 - Math.random() * 34 : -10 - Math.random() * 18,
@@ -132,28 +140,30 @@
   }));
 
   // Cooling obsidian crust plates drifting across the lava river
-  const lavaPlates = Array.from({ length: 7 }, (_, i) => ({
-    x: (i / 7) * W + Math.random() * 40,
+  const lavaPlates = Array.from({ length: 12 }, (_, i) => ({
+    x: (i / 12) * WORLD_W + Math.random() * 40,
     w: 56 + Math.random() * 54,
     h: 7 + Math.random() * 5,
     speed: 10 + Math.random() * 12,
     phase: Math.random() * Math.PI * 2,
   }));
 
-  // Volcanic crystal clusters anchored on ledges and background walls
+  // Volcanic crystal clusters anchored across the wider quarry
   const crystalClusters = [
-    { x: 54, y: 274, scale: 0.9, hue: '#a855f7', light: '#e9d5ff', phase: 0.2 },
-    { x: 102, y: 276, scale: 0.65, hue: '#22d3ee', light: '#cffafe', phase: 1.5 },
-    { x: 842, y: 254, scale: 0.95, hue: '#22d3ee', light: '#cffafe', phase: 0.8 },
-    { x: 794, y: 258, scale: 0.7, hue: '#a855f7', light: '#e9d5ff', phase: 2.3 },
-    { x: 64, y: 468, scale: 1.05, hue: '#f5b841', light: '#fef3c7', phase: 1.1 },
-    { x: 838, y: 466, scale: 1.0, hue: '#a855f7', light: '#f3e8ff', phase: 3.1 },
+    { x: 94, y: 274, scale: 0.95, hue: '#a855f7', light: '#e9d5ff', phase: 0.2 },
+    { x: 152, y: 276, scale: 0.65, hue: '#22d3ee', light: '#cffafe', phase: 1.5 },
+    { x: 510, y: 254, scale: 0.95, hue: '#22d3ee', light: '#cffafe', phase: 0.8 },
+    { x: 1060, y: 266, scale: 0.85, hue: '#a855f7', light: '#e9d5ff', phase: 2.3 },
+    { x: 1470, y: 254, scale: 1.0, hue: '#f5b841', light: '#fef3c7', phase: 1.1 },
+    { x: 1528, y: 258, scale: 0.72, hue: '#22d3ee', light: '#cffafe', phase: 3.1 },
   ];
 
   // Hanging magical laboratory lanterns
   const lanterns = [
-    { x: 158, topY: 16, cordLen: 74, phase: 0.4 },
-    { x: 742, topY: 16, cordLen: 68, phase: 2.0 },
+    { x: 240, topY: 16, cordLen: 74, phase: 0.4 },
+    { x: 640, topY: 16, cordLen: 66, phase: 1.6 },
+    { x: 980, topY: 16, cordLen: 72, phase: 2.4 },
+    { x: 1360, topY: 16, cordLen: 68, phase: 3.3 },
   ];
 
   let drops = [];
@@ -248,7 +258,7 @@
     drops = [];
     particles = [];
     popups = [];
-    player.x = W / 2;
+    player.x = WORLD_W / 2;
     player.y = GROUND_Y;
     player.vx = 0;
     player.vy = 0;
@@ -263,6 +273,8 @@
     player.liquidColor = '#a855f7';
     player.catchX = player.x;
     player.catchY = player.y - 78;
+    camera.x = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2));
+    camera.lookAhead = 0;
     pointerTargetX = null;
     updateHUD();
   }
@@ -350,10 +362,11 @@
 
     const diffMult = DIFFICULTIES[diffIndex].speedMult;
     const baseSpeed = (145 + stage * 22 + Math.random() * 55) * diffMult;
-    const margin = 52;
+    const minSpawnX = Math.max(52, camera.x - 80);
+    const maxSpawnX = Math.min(WORLD_W - 52, camera.x + W + 80);
     drops.push({
       type,
-      x: margin + Math.random() * (W - margin * 2),
+      x: minSpawnX + Math.random() * (maxSpawnX - minSpawnX),
       y: -26,
       vx: (Math.random() - 0.5) * (type === 'dross' ? 35 : 18),
       vy: baseSpeed,
@@ -385,12 +398,12 @@
       m.x += Math.sin(ambientTime * 1.4 + m.drift) * 8 * dt;
       if (m.y < -10) {
         m.y = H - 30;
-        m.x = Math.random() * W;
+        m.x = Math.random() * WORLD_W;
       }
     }
     for (const plate of lavaPlates) {
       plate.x += plate.speed * dt;
-      if (plate.x - plate.w > W + 20) {
+      if (plate.x - plate.w > WORLD_W + 20) {
         plate.x = -plate.w - 20;
       }
     }
@@ -438,10 +451,16 @@
     if (player.x < halfW) {
       player.x = halfW;
       player.vx = Math.max(0, player.vx);
-    } else if (player.x > W - halfW) {
-      player.x = W - halfW;
+    } else if (player.x > WORLD_W - halfW) {
+      player.x = WORLD_W - halfW;
       player.vx = Math.min(0, player.vx);
     }
+
+    // Smooth camera follow with subtle look-ahead and strict boundaries
+    const desiredLook = Math.max(-75, Math.min(75, player.vx * 0.22));
+    camera.lookAhead += (desiredLook - camera.lookAhead) * Math.min(1, dt * 5);
+    const targetCamX = Math.max(0, Math.min(WORLD_W - W, player.x - W / 2 + camera.lookAhead));
+    camera.x += (targetCamX - camera.x) * Math.min(1, dt * 7);
 
     // Jumping & Gravity (with responsive jump buffer)
     if (jumpBufferTimer > 0) jumpBufferTimer = Math.max(0, jumpBufferTimer - dt);
@@ -535,7 +554,7 @@
       } else {
         d.x += d.vx * dt;
         d.y += d.vy * dt;
-        if (d.x < 24 || d.x > W - 24) d.vx *= -1;
+        if (d.x < 24 || d.x > WORLD_W - 24) d.vx *= -1;
       }
       d.rot += d.rotSpeed * dt;
 
@@ -821,7 +840,7 @@
   }
 
   function drawBackground() {
-    // 1. Deep volcanic cavern sky gradient
+    // 1. Deep volcanic cavern sky gradient (screen space)
     const bg = ctx.createLinearGradient(0, 0, 0, H);
     bg.addColorStop(0, '#090612');
     bg.addColorStop(0.35, '#19102e');
@@ -830,10 +849,10 @@
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    // 2. Volumetric light shafts from cavern ceiling
+    // 2. Volumetric light shafts (slow parallax 0.2x)
     ctx.save();
-    for (let i = 0; i < 3; i++) {
-      const sx = W * (0.28 + i * 0.22);
+    for (let i = 0; i < 4; i++) {
+      const sx = i * 320 + 180 - camera.x * 0.2;
       const rayGrad = ctx.createLinearGradient(sx, 0, sx + 40, H * 0.78);
       rayGrad.addColorStop(0, 'rgba(168, 85, 247, 0.11)');
       rayGrad.addColorStop(0.6, 'rgba(232, 185, 91, 0.04)');
@@ -849,24 +868,29 @@
     }
     ctx.restore();
 
-    // 3. Far quarry canyon ridges
+    // 3. Far quarry canyon ridges (parallax 0.3x)
+    ctx.save();
+    ctx.translate(-camera.x * 0.3, 0);
     ctx.fillStyle = '#120c1f';
     ctx.beginPath();
-    ctx.moveTo(0, H);
-    ctx.lineTo(0, 190);
+    ctx.moveTo(-40, H);
+    ctx.lineTo(-40, 190);
     ctx.lineTo(130, 140);
     ctx.lineTo(250, 235);
     ctx.lineTo(390, 175);
     ctx.lineTo(520, 220);
     ctx.lineTo(660, 150);
     ctx.lineTo(790, 200);
-    ctx.lineTo(W, 130);
-    ctx.lineTo(W, H);
+    ctx.lineTo(940, 130);
+    ctx.lineTo(1120, 210);
+    ctx.lineTo(1280, 155);
+    ctx.lineTo(1480, 185);
+    ctx.lineTo(1640, 145);
+    ctx.lineTo(1640, H);
     ctx.closePath();
     ctx.fill();
 
     // Glowing magma fissures in the distant quarry wall
-    ctx.save();
     const fissureGlow = 0.45 + Math.sin(ambientTime * 2.5) * 0.2;
     ctx.strokeStyle = `rgba(255, 110, 40, ${fissureGlow})`;
     ctx.lineWidth = 2;
@@ -879,19 +903,23 @@
     ctx.moveTo(675, 250);
     ctx.lineTo(652, 325);
     ctx.lineTo(672, 395);
+    ctx.moveTo(1060, 265);
+    ctx.lineTo(1088, 330);
+    ctx.lineTo(1065, 398);
     ctx.stroke();
     ctx.restore();
 
-    // 4. Magical laboratory archways & rotating arcane rune circle
+    // 4. Magical laboratory rotating arcane rune circle (parallax 0.45x)
     ctx.save();
+    const runeCenterX = WORLD_W * 0.5 - camera.x * 0.45 - 120;
     ctx.strokeStyle = 'rgba(214, 174, 96, 0.14)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(W / 2, H * 0.45, 165, 0, Math.PI * 2);
+    ctx.arc(runeCenterX, H * 0.45, 165, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([10, 14]);
     ctx.save();
-    ctx.translate(W / 2, H * 0.45);
+    ctx.translate(runeCenterX, H * 0.45);
     ctx.rotate(ambientTime * 0.12);
     ctx.strokeStyle = 'rgba(168, 85, 247, 0.2)';
     ctx.beginPath();
@@ -901,53 +929,59 @@
     ctx.setLineDash([]);
     ctx.restore();
 
-    // 5. Overhead crucible iron beam
+    // 5. World-space layer (1.0x camera scroll)
+    ctx.save();
+    ctx.translate(-camera.x, 0);
+
+    // Overhead crucible iron beam
     ctx.fillStyle = '#120d1c';
-    ctx.fillRect(0, 0, W, 16);
+    ctx.fillRect(0, 0, WORLD_W, 16);
     ctx.strokeStyle = 'rgba(232, 185, 91, 0.35)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(0, 16);
-    ctx.lineTo(W, 16);
+    ctx.lineTo(WORLD_W, 16);
     ctx.stroke();
 
     // Hanging laboratory lanterns
     for (const l of lanterns) drawLantern(l);
 
-    // 6. Side 3D obsidian platforms & lab apparatus
-    drawObsidianPlatform(0, 274, 138, 22, false);
-    drawObsidianPlatform(W - 144, 254, 144, 22, true);
-    drawObsidianPlatform(0, 466, 128, 24, false);
-    drawObsidianPlatform(W - 128, 464, 128, 24, true);
+    // Side 3D obsidian platforms & lab apparatus
+    drawObsidianPlatform(30, 274, 160, 22, false);
+    drawObsidianPlatform(455, 254, 150, 22, true);
+    drawObsidianPlatform(995, 266, 150, 22, false);
+    drawObsidianPlatform(1410, 254, 160, 22, true);
 
-    drawLabApparatus(78, 274, false);
-    drawLabApparatus(W - 82, 254, true);
+    drawLabApparatus(108, 274, false);
+    drawLabApparatus(530, 254, true);
+    drawLabApparatus(1070, 266, false);
+    drawLabApparatus(1490, 254, true);
 
-    // 7. Glowing volcanic crystal clusters
+    // Glowing volcanic crystal clusters
     for (const c of crystalClusters) drawCrystalCluster(c);
 
-    // 8. Obsidian Quarry Bridge (player ground plane)
+    // Obsidian Quarry Bridge (player ground plane)
     const bridgeGrad = ctx.createLinearGradient(0, GROUND_Y, 0, GROUND_Y + 22);
     bridgeGrad.addColorStop(0, '#3a2b57');
     bridgeGrad.addColorStop(0.5, '#191128');
     bridgeGrad.addColorStop(1, '#421519');
     ctx.fillStyle = bridgeGrad;
-    ctx.fillRect(0, GROUND_Y, W, 22);
+    ctx.fillRect(0, GROUND_Y, WORLD_W, 22);
     ctx.strokeStyle = 'rgba(232, 185, 91, 0.55)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(0, GROUND_Y);
-    ctx.lineTo(W, GROUND_Y);
+    ctx.lineTo(WORLD_W, GROUND_Y);
     ctx.stroke();
 
-    // 9. Animated molten lava river at bottom foreground
+    // Animated molten lava river at bottom foreground
     const lavaY = H - 38;
     const lavaGlow = ctx.createLinearGradient(0, lavaY - 65, 0, H);
     lavaGlow.addColorStop(0, 'rgba(255, 90, 20, 0)');
     lavaGlow.addColorStop(0.55, 'rgba(255, 90, 20, 0.24)');
     lavaGlow.addColorStop(1, 'rgba(255, 130, 30, 0.55)');
     ctx.fillStyle = lavaGlow;
-    ctx.fillRect(0, lavaY - 65, W, 103);
+    ctx.fillRect(0, lavaY - 65, WORLD_W, 103);
 
     const lavaBody = ctx.createLinearGradient(0, lavaY, 0, H);
     lavaBody.addColorStop(0, '#ff9f1c');
@@ -956,11 +990,11 @@
     ctx.fillStyle = lavaBody;
     ctx.beginPath();
     ctx.moveTo(0, H);
-    for (let x = 0; x <= W; x += 30) {
+    for (let x = 0; x <= WORLD_W; x += 30) {
       const wave = Math.sin(x * 0.02 + ambientTime * 2.8) * 3.5 + Math.cos(x * 0.045 - ambientTime * 1.9) * 2;
       ctx.lineTo(x, lavaY + wave);
     }
-    ctx.lineTo(W, H);
+    ctx.lineTo(WORLD_W, H);
     ctx.closePath();
     ctx.fill();
 
@@ -968,7 +1002,7 @@
     ctx.strokeStyle = 'rgba(255, 240, 170, 0.72)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    for (let x = 0; x <= W; x += 30) {
+    for (let x = 0; x <= WORLD_W; x += 30) {
       const wave = Math.sin(x * 0.02 + ambientTime * 2.8) * 3.5 + Math.cos(x * 0.045 - ambientTime * 1.9) * 2;
       if (x === 0) ctx.moveTo(x, lavaY + wave);
       else ctx.lineTo(x, lavaY + wave);
@@ -987,7 +1021,7 @@
       ctx.stroke();
     }
 
-    // 9. Ambient floating runes / rising lava embers
+    // Ambient floating runes / rising lava embers
     for (const m of motes) {
       ctx.save();
       ctx.globalAlpha = m.alpha;
@@ -997,6 +1031,7 @@
       ctx.fill();
       ctx.restore();
     }
+    ctx.restore();
   }
 
   function drawDrop(d) {
@@ -1233,6 +1268,10 @@
 
     drawBackground();
 
+    // World-space entities translated by smooth camera
+    ctx.save();
+    ctx.translate(-camera.x, 0);
+
     // Pulse wave ring
     if (pulseWave) {
       ctx.save();
@@ -1273,8 +1312,9 @@
       ctx.fillText(pop.text, pop.x, pop.y);
       ctx.restore();
     }
+    ctx.restore();
 
-    // Stage / Pulse banner
+    // Screen-space stage / pulse banner
     if (bannerTimer > 0 && bannerText) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, bannerTimer);
@@ -1365,7 +1405,7 @@
   function updatePointer(clientX) {
     const rect = canvas.getBoundingClientRect();
     const scaleX = W / rect.width;
-    pointerTargetX = (clientX - rect.left) * scaleX;
+    pointerTargetX = (clientX - rect.left) * scaleX + camera.x;
   }
 
   canvas.addEventListener('mousemove', (e) => {
