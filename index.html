@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>G1332-obsisian alembic</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-code">G1332</span>
+        <span class="brand-name">obsisian alembic</span>
+      </div>
+      <div class="hud-stats">
+        <div class="stat">
+          <span class="stat-label">SCORE</span>
+          <span class="stat-value" id="hud-score">0</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">BEST</span>
+          <span class="stat-value" id="hud-best">0</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">STAGE</span>
+          <span class="stat-value" id="hud-stage">1</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">COMBO</span>
+          <span class="stat-value combo-val" id="hud-combo">x1</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="btn-mute" class="icon-btn" title="Toggle Sound (M)" aria-label="Toggle Sound">SFX: ON</button>
+        <button id="btn-pause" class="icon-btn" title="Pause (P / Esc)" aria-label="Pause Game">PAUSE</button>
+      </div>
+    </header>
+
+    <main class="stage-wrap">
+      <div class="canvas-frame">
+        <canvas id="game-canvas" width="900" height="600" aria-label="G1332-obsisian alembic game canvas"></canvas>
+
+        <!-- Bottom in-frame status bar -->
+        <div class="vessel-bar">
+          <div class="integrity-group">
+            <span class="bar-label">INTEGRITY</span>
+            <div class="integrity-pips" id="hud-lives">
+              <span class="pip active"></span>
+              <span class="pip active"></span>
+              <span class="pip active"></span>
+            </div>
+          </div>
+          <div class="pulse-group">
+            <span class="bar-label" id="pulse-label">DISTILL GAUGE</span>
+            <div class="gauge-track">
+              <div class="gauge-fill" id="hud-gauge"></div>
+            </div>
+            <span class="pulse-hint" id="pulse-hint">SPACE</span>
+          </div>
+        </div>
+
+        <!-- Start Overlay -->
+        <section class="overlay" id="overlay-start">
+          <div class="overlay-card">
+            <p class="eyebrow">ARCANE DISTILLATION ARCADE</p>
+            <h1 class="title">G1332<br /><span>obsisian alembic</span></h1>
+            <p class="subtitle">
+              Catch falling essences to charge the obsidian vessel and chain color combos.
+              Avoid crimson dross. Unleash <strong>Obsidian Pulse</strong> at 100% charge!
+            </p>
+            <div class="legend">
+              <div class="legend-item"><span class="dot aether"></span>Aether</div>
+              <div class="legend-item"><span class="dot ignis"></span>Ignis</div>
+              <div class="legend-item"><span class="dot void"></span>Void</div>
+              <div class="legend-item"><span class="dot catalyst"></span>Catalyst</div>
+              <div class="legend-item"><span class="dot dross"></span>Dross (Avoid)</div>
+            </div>
+            <button class="primary-btn" id="btn-start">PLAY</button>
+            <p class="controls-note">A / D · Arrow Keys · Mouse / Touch &nbsp;|&nbsp; Space: Pulse &nbsp;|&nbsp; P: Pause</p>
+          </div>
+        </section>
+
+        <!-- Pause Overlay -->
+        <section class="overlay hidden" id="overlay-pause">
+          <div class="overlay-card compact">
+            <h2>PAUSED</h2>
+            <p class="subtitle">The crucible awaits your command.</p>
+            <div class="btn-row">
+              <button class="primary-btn" id="btn-resume">RESUME</button>
+              <button class="secondary-btn" id="btn-restart-pause">RESTART</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Game Over Overlay -->
+        <section class="overlay hidden" id="overlay-gameover">
+          <div class="overlay-card compact">
+            <p class="eyebrow danger">VESSEL SHATTERED</p>
+            <h2>GAME OVER</h2>
+            <div class="summary-grid">
+              <div><span class="sum-label">SCORE</span><strong id="go-score">0</strong></div>
+              <div><span class="sum-label">BEST</span><strong id="go-best">0</strong></div>
+              <div><span class="sum-label">STAGE</span><strong id="go-stage">1</strong></div>
+              <div><span class="sum-label">MAX COMBO</span><strong id="go-combo">x1</strong></div>
+            </div>
+            <button class="primary-btn" id="btn-restart">PLAY AGAIN</button>
+            <p class="controls-note">Press Enter or Space to restart</p>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/audio.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

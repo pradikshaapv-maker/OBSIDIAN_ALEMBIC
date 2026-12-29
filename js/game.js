@@ -1,0 +1,789 @@
+// G1332-obsisian alembic - 2D Canvas Arcade Engine
+(function () {
+  const STORAGE_KEY = 'g1332_obsisian_alembic_best';
+
+  const ESSENCE_TYPES = {
+    aether: { color: '#22d3ee', glow: 'rgba(34, 211, 238, 0.55)', points: 100, charge: 12 },
+    ignis: { color: '#f5b841', glow: 'rgba(245, 184, 65, 0.55)', points: 100, charge: 12 },
+    void: { color: '#a855f7', glow: 'rgba(168, 85, 247, 0.55)', points: 100, charge: 12 },
+    catalyst: { color: '#34d399', glow: 'rgba(52, 211, 153, 0.7)', points: 250, charge: 28 },
+    dross: { color: '#f43f5e', glow: 'rgba(244, 63, 94, 0.65)', points: 0, charge: 0 },
+  };
+
+  const COLOR_KEYS = ['aether', 'ignis', 'void'];
+
+  const canvas = document.getElementById('game-canvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // HUD elements
+  const hudScore = document.getElementById('hud-score');
+  const hudBest = document.getElementById('hud-best');
+  const hudStage = document.getElementById('hud-stage');
+  const hudCombo = document.getElementById('hud-combo');
+  const hudLives = document.getElementById('hud-lives');
+  const hudGauge = document.getElementById('hud-gauge');
+  const pulseHint = document.getElementById('pulse-hint');
+  const btnMute = document.getElementById('btn-mute');
+  const btnPause = document.getElementById('btn-pause');
+
+  // Overlays
+  const overlayStart = document.getElementById('overlay-start');
+  const overlayPause = document.getElementById('overlay-pause');
+  const overlayGameOver = document.getElementById('overlay-gameover');
+  const goScore = document.getElementById('go-score');
+  const goBest = document.getElementById('go-best');
+  const goStage = document.getElementById('go-stage');
+  const goCombo = document.getElementById('go-combo');
+
+  const audio = new window.AlembicAudio();
+
+  // Game state
+  let mode = 'title'; // 'title' | 'playing' | 'paused' | 'gameover'
+  let score = 0;
+  let bestScore = Number(localStorage.getItem(STORAGE_KEY) || 0);
+  let stage = 1;
+  let lives = 3;
+  let combo = 0;
+  let maxCombo = 1;
+  let lastEssenceColor = null;
+  let distillGauge = 0;
+  let stageScoreThreshold = 1500;
+  let shakeTime = 0;
+  let shakeMag = 0;
+  let pulseWave = null;
+  let invulnTimer = 0;
+  let spawnTimer = 0.6;
+  let ambientTime = 0;
+  let bannerText = '';
+  let bannerTimer = 0;
+
+  // Input state
+  const keys = { left: false, right: false };
+  let pointerTargetX = null;
+
+  // Player vessel (Obsidian Alembic)
+  const player = {
+    x: W / 2,
+    y: H - 86,
+    vx: 0,
+    width: 84,
+    height: 62,
+    speed: 560,
+    slosh: 0,
+    liquidColor: '#a855f7',
+  };
+
+  // Ambient floating runes / motes
+  const motes = Array.from({ length: 34 }, () => ({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    r: 1 + Math.random() * 2.2,
+    vy: -10 - Math.random() * 18,
+    alpha: 0.15 + Math.random() * 0.4,
+    hue: Math.random() > 0.5 ? '#c4b5fd' : '#e8b95b',
+  }));
+
+  let drops = [];
+  let particles = [];
+  let popups = [];
+
+  function setOverlay(target) {
+    overlayStart.classList.toggle('hidden', target !== 'title');
+    overlayPause.classList.toggle('hidden', target !== 'paused');
+    overlayGameOver.classList.toggle('hidden', target !== 'gameover');
+  }
+
+  function updateHUD() {
+    hudScore.textContent = Math.floor(score).toLocaleString();
+    hudBest.textContent = Math.floor(bestScore).toLocaleString();
+    hudStage.textContent = stage;
+    const mult = getMultiplier();
+    hudCombo.textContent = `x${mult}`;
+
+    const pips = hudLives.querySelectorAll('.pip');
+    pips.forEach((pip, idx) => {
+      pip.classList.toggle('active', idx < lives);
+    });
+
+    const pct = Math.min(100, Math.round(distillGauge));
+    hudGauge.style.width = `${pct}%`;
+    const ready = distillGauge >= 100;
+    hudGauge.classList.toggle('ready', ready);
+    pulseHint.classList.toggle('ready', ready);
+    pulseHint.textContent = ready ? 'READY!' : 'SPACE';
+  }
+
+  function getMultiplier() {
+    if (combo >= 12) return 5;
+    if (combo >= 8) return 4;
+    if (combo >= 5) return 3;
+    if (combo >= 2) return 2;
+    return 1;
+  }
+
+  function addPopup(x, y, text, color) {
+    popups.push({ x, y, text, color, life: 0.85, maxLife: 0.85 });
+  }
+
+  function spawnParticles(x, y, color, count = 12, speed = 170) {
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.6;
+      const mag = speed * (0.4 + Math.random() * 0.8);
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * mag,
+        vy: Math.sin(angle) * mag - 25,
+        r: 2 + Math.random() * 3.5,
+        color,
+        life: 0.35 + Math.random() * 0.35,
+        maxLife: 0.7,
+      });
+    }
+  }
+
+  function triggerShake(mag, duration = 0.22) {
+    shakeMag = Math.max(shakeMag, mag);
+    shakeTime = Math.max(shakeTime, duration);
+  }
+
+  function resetGame() {
+    score = 0;
+    stage = 1;
+    lives = 3;
+    combo = 0;
+    maxCombo = 1;
+    lastEssenceColor = null;
+    distillGauge = 0;
+    stageScoreThreshold = 1500;
+    invulnTimer = 0;
+    pulseWave = null;
+    spawnTimer = 0.4;
+    bannerText = 'STAGE 1';
+    bannerTimer = 1.4;
+    drops = [];
+    particles = [];
+    popups = [];
+    player.x = W / 2;
+    player.vx = 0;
+    player.slosh = 0;
+    player.liquidColor = '#a855f7';
+    pointerTargetX = null;
+    updateHUD();
+  }
+
+  function startGame() {
+    audio.ensureContext();
+    resetGame();
+    mode = 'playing';
+    setOverlay(null);
+  }
+
+  function togglePause() {
+    if (mode === 'playing') {
+      mode = 'paused';
+      setOverlay('paused');
+    } else if (mode === 'paused') {
+      mode = 'playing';
+      setOverlay(null);
+      lastFrame = performance.now();
+    }
+  }
+
+  function endGame() {
+    mode = 'gameover';
+    if (score > bestScore) {
+      bestScore = Math.floor(score);
+      localStorage.setItem(STORAGE_KEY, String(bestScore));
+    }
+    goScore.textContent = Math.floor(score).toLocaleString();
+    goBest.textContent = Math.floor(bestScore).toLocaleString();
+    goStage.textContent = stage;
+    goCombo.textContent = `x${maxCombo}`;
+    updateHUD();
+    setOverlay('gameover');
+  }
+
+  function triggerPulse() {
+    if (mode !== 'playing' || distillGauge < 100) return;
+    distillGauge = 0;
+    audio.playPulse();
+    triggerShake(9, 0.35);
+    pulseWave = {
+      x: player.x,
+      y: player.y - 10,
+      radius: 24,
+      maxRadius: Math.hypot(W, H),
+      alpha: 0.95,
+    };
+
+    let shattered = 0;
+    for (let i = drops.length - 1; i >= 0; i--) {
+      const d = drops[i];
+      if (d.type === 'dross') {
+        spawnParticles(d.x, d.y, '#f5b841', 14, 210);
+        addPopup(d.x, d.y, '+75', '#f5b841');
+        score += 75;
+        shattered++;
+        drops.splice(i, 1);
+      } else {
+        d.magnetized = true;
+      }
+    }
+    bannerText = shattered > 0 ? `PULSE! ${shattered} PURGED` : 'OBSIDIAN PULSE!';
+    bannerTimer = 1.2;
+    updateHUD();
+  }
+
+  function spawnDrop() {
+    const roll = Math.random();
+    const drossChance = Math.min(0.42, 0.19 + stage * 0.032);
+    const catalystChance = 0.065;
+    let type;
+
+    if (roll < drossChance) {
+      type = 'dross';
+    } else if (roll < drossChance + catalystChance) {
+      type = 'catalyst';
+    } else {
+      type = COLOR_KEYS[Math.floor(Math.random() * COLOR_KEYS.length)];
+    }
+
+    const baseSpeed = 145 + stage * 22 + Math.random() * 55;
+    const margin = 52;
+    drops.push({
+      type,
+      x: margin + Math.random() * (W - margin * 2),
+      y: -26,
+      vx: (Math.random() - 0.5) * (type === 'dross' ? 35 : 18),
+      vy: baseSpeed,
+      r: type === 'catalyst' ? 16 : type === 'dross' ? 15 : 13,
+      rot: Math.random() * Math.PI * 2,
+      rotSpeed: (Math.random() - 0.5) * (type === 'dross' ? 4.5 : 1.5),
+      magnetized: false,
+      wobblePhase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  function checkStageProgression() {
+    while (score >= stageScoreThreshold) {
+      stage++;
+      stageScoreThreshold = Math.round(stageScoreThreshold * 1.45 + 1000);
+      audio.playStageUp();
+      bannerText = `STAGE ${stage}`;
+      bannerTimer = 1.6;
+      spawnParticles(player.x, player.y - 20, '#e8b95b', 20, 230);
+    }
+  }
+
+  function update(dt) {
+    ambientTime += dt;
+
+    // Update ambient motes even on title/gameover for lively canvas
+    for (const m of motes) {
+      m.y += m.vy * dt;
+      if (m.y < -10) {
+        m.y = H + 10;
+        m.x = Math.random() * W;
+      }
+    }
+
+    if (mode !== 'playing') return;
+
+    if (shakeTime > 0) {
+      shakeTime = Math.max(0, shakeTime - dt);
+    }
+    if (invulnTimer > 0) {
+      invulnTimer = Math.max(0, invulnTimer - dt);
+    }
+    if (bannerTimer > 0) {
+      bannerTimer = Math.max(0, bannerTimer - dt);
+    }
+
+    // Player horizontal movement
+    let moveDir = 0;
+    if (keys.left) moveDir -= 1;
+    if (keys.right) moveDir += 1;
+
+    if (moveDir !== 0) {
+      pointerTargetX = null;
+      player.vx = moveDir * player.speed;
+      player.x += player.vx * dt;
+    } else if (pointerTargetX !== null) {
+      const dx = pointerTargetX - player.x;
+      const step = Math.max(-player.speed * 1.25 * dt, Math.min(player.speed * 1.25 * dt, dx));
+      player.vx = step / Math.max(dt, 0.001);
+      player.x += step;
+    } else {
+      player.vx *= Math.pow(0.001, dt);
+    }
+
+    const halfW = player.width / 2 + 10;
+    player.x = Math.max(halfW, Math.min(W - halfW, player.x));
+
+    // Sloshing liquid physics
+    const targetSlosh = Math.max(-0.4, Math.min(0.4, -player.vx / 1400));
+    player.slosh += (targetSlosh - player.slosh) * Math.min(1, dt * 8);
+
+    // Spawner
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnDrop();
+      const minInterval = 0.28;
+      const interval = Math.max(minInterval, 0.88 - stage * 0.065) * (0.75 + Math.random() * 0.5);
+      spawnTimer = interval;
+    }
+
+    // Pulse wave expansion
+    if (pulseWave) {
+      pulseWave.radius += 1100 * dt;
+      pulseWave.alpha -= 1.45 * dt;
+      if (pulseWave.alpha <= 0) {
+        pulseWave = null;
+      }
+    }
+
+    // Update drops & collisions
+    const catchTop = player.y - player.height / 2;
+    const catchBottom = player.y + player.height / 2 - 6;
+    const catchHalfW = player.width / 2 + 6;
+
+    for (let i = drops.length - 1; i >= 0; i--) {
+      const d = drops[i];
+      if (d.magnetized) {
+        const dx = player.x - d.x;
+        const dy = player.y - 16 - d.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        d.x += (dx / dist) * 580 * dt;
+        d.y += (dy / dist) * 580 * dt;
+      } else {
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+        if (d.x < 24 || d.x > W - 24) d.vx *= -1;
+      }
+      d.rot += d.rotSpeed * dt;
+
+      // Check collision with vessel
+      const hitX = Math.abs(d.x - player.x) < catchHalfW + d.r * 0.5;
+      const hitY = d.y + d.r * 0.5 >= catchTop && d.y - d.r * 0.5 <= catchBottom;
+
+      if (hitX && hitY) {
+        const meta = ESSENCE_TYPES[d.type];
+        if (d.type === 'dross') {
+          if (invulnTimer <= 0) {
+            lives--;
+            combo = 0;
+            lastEssenceColor = null;
+            invulnTimer = 1.3;
+            audio.playDamage();
+            triggerShake(11, 0.35);
+            spawnParticles(d.x, d.y, meta.color, 20, 220);
+            addPopup(player.x, player.y - 46, 'CRACK!', meta.color);
+            if (lives <= 0) {
+              drops.splice(i, 1);
+              endGame();
+              return;
+            }
+          } else {
+            spawnParticles(d.x, d.y, meta.color, 8, 130);
+          }
+        } else if (d.type === 'catalyst') {
+          combo++;
+          const mult = getMultiplier();
+          maxCombo = Math.max(maxCombo, mult);
+          const pts = meta.points * mult;
+          score += pts;
+          distillGauge = Math.min(100, distillGauge + meta.charge);
+          player.liquidColor = meta.color;
+          audio.playCatalyst();
+          spawnParticles(d.x, d.y, meta.color, 24, 240);
+          addPopup(d.x, d.y - 12, `+${pts}`, meta.color);
+          // Clear nearest dross
+          for (let j = drops.length - 1; j >= 0; j--) {
+            if (drops[j].type === 'dross' && Math.hypot(drops[j].x - d.x, drops[j].y - d.y) < 170) {
+              spawnParticles(drops[j].x, drops[j].y, '#e8b95b', 10, 150);
+              drops.splice(j, 1);
+              if (j < i) i--;
+            }
+          }
+        } else {
+          const isMatch = lastEssenceColor === d.type;
+          combo = isMatch ? combo + 2 : combo + 1;
+          lastEssenceColor = d.type;
+          const mult = getMultiplier();
+          maxCombo = Math.max(maxCombo, mult);
+          const pts = (meta.points + (isMatch ? 50 : 0)) * mult;
+          score += pts;
+          distillGauge = Math.min(100, distillGauge + meta.charge + (isMatch ? 5 : 0));
+          player.liquidColor = meta.color;
+          audio.playCatch(combo, isMatch);
+          spawnParticles(d.x, d.y, meta.color, isMatch ? 16 : 10, isMatch ? 185 : 135);
+          addPopup(d.x, d.y - 12, isMatch ? `MATCH +${pts}` : `+${pts}`, meta.color);
+        }
+
+        if (score > bestScore) {
+          bestScore = Math.floor(score);
+          localStorage.setItem(STORAGE_KEY, String(bestScore));
+        }
+        checkStageProgression();
+        updateHUD();
+        drops.splice(i, 1);
+        continue;
+      }
+
+      if (d.y > H + 30) {
+        if (d.type !== 'dross' && !d.magnetized) {
+          // Missing a good essence gently resets streak
+          if (combo > 0) combo = Math.max(0, combo - 1);
+          updateHUD();
+        }
+        drops.splice(i, 1);
+      }
+    }
+
+    // Update particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 280 * dt;
+      p.life -= dt;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+
+    // Update popups
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const pop = popups[i];
+      pop.y -= 48 * dt;
+      pop.life -= dt;
+      if (pop.life <= 0) popups.splice(i, 1);
+    }
+  }
+
+  function drawBackground() {
+    const bg = ctx.createRadialGradient(W / 2, H * 0.25, 40, W / 2, H * 0.5, W * 0.72);
+    bg.addColorStop(0, '#1d1433');
+    bg.addColorStop(0.55, '#0d0917');
+    bg.addColorStop(1, '#06050a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle arcane grid / alchemical rings
+    ctx.save();
+    ctx.strokeStyle = 'rgba(214, 174, 96, 0.06)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(W / 2, H * 0.44, 185, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(W / 2, H * 0.44, 245, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Overhead crucible silhouette
+    ctx.strokeStyle = 'rgba(232, 185, 91, 0.22)';
+    ctx.beginPath();
+    ctx.moveTo(0, 14);
+    ctx.lineTo(W, 14);
+    ctx.stroke();
+    ctx.restore();
+
+    // Ambient motes
+    for (const m of motes) {
+      ctx.save();
+      ctx.globalAlpha = m.alpha;
+      ctx.fillStyle = m.hue;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawDrop(d) {
+    const meta = ESSENCE_TYPES[d.type];
+    ctx.save();
+    ctx.translate(d.x, d.y);
+    ctx.rotate(d.rot);
+    ctx.shadowColor = meta.glow;
+    ctx.shadowBlur = 16;
+
+    if (d.type === 'dross') {
+      // Jagged crimson shard
+      ctx.fillStyle = meta.color;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const rad = i % 2 === 0 ? d.r * 1.15 : d.r * 0.55;
+        const px = Math.cos(ang) * rad;
+        const py = Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#fda4af';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else if (d.type === 'catalyst') {
+      // Four-point emerald star
+      ctx.fillStyle = meta.color;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const rad = i % 2 === 0 ? d.r * 1.2 : d.r * 0.45;
+        const px = Math.cos(ang) * rad;
+        const py = Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ecfdf5';
+      ctx.beginPath();
+      ctx.arc(0, 0, 4, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Teardrop essence orb
+      ctx.fillStyle = meta.color;
+      ctx.beginPath();
+      ctx.arc(0, 2, d.r * 0.88, 0, Math.PI * 2);
+      ctx.moveTo(-d.r * 0.65, -2);
+      ctx.lineTo(0, -d.r * 1.25);
+      ctx.lineTo(d.r * 0.65, -2);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.beginPath();
+      ctx.arc(-3, 0, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function drawVessel() {
+    const blink = invulnTimer > 0 && Math.floor(invulnTimer * 14) % 2 === 0;
+    if (blink) return;
+
+    ctx.save();
+    ctx.translate(player.x, player.y);
+
+    // Subtle levitation glow beneath vessel
+    const underGlow = ctx.createRadialGradient(0, 26, 4, 0, 26, 52);
+    underGlow.addColorStop(0, distillGauge >= 100 ? 'rgba(232, 185, 91, 0.55)' : 'rgba(168, 85, 247, 0.35)');
+    underGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = underGlow;
+    ctx.beginPath();
+    ctx.ellipse(0, 28, 52, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Vessel glass body silhouette
+    ctx.beginPath();
+    ctx.moveTo(-34, -22);
+    ctx.lineTo(-42, 6);
+    ctx.quadraticCurveTo(-40, 28, 0, 28);
+    ctx.quadraticCurveTo(40, 28, 42, 6);
+    ctx.lineTo(34, -22);
+    ctx.closePath();
+
+    // Clip interior for sloshing liquid
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = 'rgba(24, 18, 38, 0.85)';
+    ctx.fillRect(-50, -30, 100, 66);
+
+    const fillLevel = 24 - (distillGauge / 100) * 34;
+    ctx.fillStyle = player.liquidColor;
+    ctx.globalAlpha = 0.72;
+    ctx.beginPath();
+    const sloshOffset = player.slosh * 22 + Math.sin(ambientTime * 5) * 2;
+    ctx.moveTo(-50, fillLevel + sloshOffset);
+    ctx.quadraticCurveTo(0, fillLevel - sloshOffset * 0.4, 50, fillLevel - sloshOffset);
+    ctx.lineTo(50, 38);
+    ctx.lineTo(-50, 38);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Obsidian & brass rim
+    ctx.strokeStyle = distillGauge >= 100 ? '#f0c975' : '#c4b5fd';
+    ctx.lineWidth = distillGauge >= 100 ? 3.5 : 2.5;
+    ctx.shadowColor = distillGauge >= 100 ? 'rgba(232,185,91,0.75)' : 'rgba(168,85,247,0.45)';
+    ctx.shadowBlur = distillGauge >= 100 ? 18 : 10;
+    ctx.stroke();
+
+    // Brass collar / flared rim
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#e8b95b';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(-38, -22);
+    ctx.lineTo(38, -22);
+    ctx.stroke();
+
+    // Glass specular highlight
+    ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-26, -8);
+    ctx.quadraticCurveTo(-28, 10, -16, 18);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.save();
+    if (shakeTime > 0) {
+      const dx = (Math.random() - 0.5) * shakeMag * 2;
+      const dy = (Math.random() - 0.5) * shakeMag * 2;
+      ctx.translate(dx, dy);
+    }
+
+    drawBackground();
+
+    // Pulse wave ring
+    if (pulseWave) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, pulseWave.alpha);
+      ctx.strokeStyle = '#e8b95b';
+      ctx.lineWidth = 8;
+      ctx.shadowColor = '#22d3ee';
+      ctx.shadowBlur = 24;
+      ctx.beginPath();
+      ctx.arc(pulseWave.x, pulseWave.y, pulseWave.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const d of drops) drawDrop(d);
+    drawVessel();
+
+    // Particles
+    for (const p of particles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Floating score popups
+    for (const pop of popups) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, pop.life / pop.maxLife);
+      ctx.font = 'bold 16px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = pop.color;
+      ctx.shadowColor = 'rgba(0,0,0,0.8)';
+      ctx.shadowBlur = 6;
+      ctx.fillText(pop.text, pop.x, pop.y);
+      ctx.restore();
+    }
+
+    // Stage / Pulse banner
+    if (bannerTimer > 0 && bannerText) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, bannerTimer);
+      ctx.font = '800 32px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#f5d07a';
+      ctx.shadowColor = 'rgba(0,0,0,0.85)';
+      ctx.shadowBlur = 14;
+      ctx.fillText(bannerText, W / 2, H * 0.34);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  let lastFrame = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastFrame) / 1000);
+    lastFrame = now;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // Event listeners
+  window.addEventListener('keydown', (e) => {
+    const code = e.code;
+    if (code === 'ArrowLeft' || code === 'KeyA') keys.left = true;
+    if (code === 'ArrowRight' || code === 'KeyD') keys.right = true;
+
+    if (code === 'Space') {
+      e.preventDefault();
+      if (mode === 'title' || mode === 'gameover') {
+        startGame();
+      } else if (mode === 'playing') {
+        triggerPulse();
+      }
+    } else if (code === 'Enter') {
+      if (mode === 'title' || mode === 'gameover') {
+        startGame();
+      } else if (mode === 'paused') {
+        togglePause();
+      }
+    } else if (code === 'KeyP' || code === 'Escape') {
+      if (mode === 'playing' || mode === 'paused') {
+        togglePause();
+      }
+    } else if (code === 'KeyM') {
+      const muted = audio.toggleMute();
+      btnMute.textContent = muted ? 'SFX: OFF' : 'SFX: ON';
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+  });
+
+  function updatePointer(clientX) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = W / rect.width;
+    pointerTargetX = (clientX - rect.left) * scaleX;
+  }
+
+  canvas.addEventListener('mousemove', (e) => {
+    if (mode === 'playing') updatePointer(e.clientX);
+  });
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (mode === 'playing' && e.button === 0) triggerPulse();
+  });
+
+  canvas.addEventListener('touchmove', (e) => {
+    if (mode === 'playing' && e.touches.length > 0) {
+      e.preventDefault();
+      updatePointer(e.touches[0].clientX);
+    }
+  }, { passive: false });
+
+  canvas.addEventListener('touchstart', (e) => {
+    if (mode === 'playing' && e.touches.length > 0) {
+      updatePointer(e.touches[0].clientX);
+    }
+  }, { passive: true });
+
+  document.getElementById('btn-start').addEventListener('click', startGame);
+  document.getElementById('btn-restart').addEventListener('click', startGame);
+  document.getElementById('btn-resume').addEventListener('click', togglePause);
+  document.getElementById('btn-restart-pause').addEventListener('click', startGame);
+  btnPause.addEventListener('click', togglePause);
+  btnMute.addEventListener('click', () => {
+    const muted = audio.toggleMute();
+    btnMute.textContent = muted ? 'SFX: OFF' : 'SFX: ON';
+  });
+
+  // Initial render
+  updateHUD();
+  requestAnimationFrame(loop);
+})();
