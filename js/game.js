@@ -33,6 +33,9 @@
   const hudElixir = document.getElementById('hud-elixir');
   const hudCombo = document.getElementById('hud-combo');
   const hudLives = document.getElementById('hud-lives');
+  const hudHeat = document.getElementById('hud-heat');
+  const heatVal = document.getElementById('heat-val');
+  const heatLabel = document.getElementById('heat-label');
   const hudGauge = document.getElementById('hud-gauge');
   const pulseHint = document.getElementById('pulse-hint');
   const btnMute = document.getElementById('btn-mute');
@@ -85,6 +88,9 @@
     progress: 0,
     duration: 2.2,
     flashTimer: 0,
+    temp: 28,
+    overheated: false,
+    ventCooldown: 0,
   };
   let combo = 0;
   let maxCombo = 1;
@@ -241,6 +247,13 @@
     hudGauge.classList.toggle('ready', ready);
     pulseHint.classList.toggle('ready', ready);
     pulseHint.textContent = ready ? 'READY!' : 'SPACE';
+
+    // Update functional heat meter
+    const heatPct = Math.max(0, Math.min(100, ((machine.temp - 20) / 100) * 100));
+    hudHeat.style.width = `${heatPct}%`;
+    hudHeat.classList.toggle('overheat', machine.overheated);
+    heatLabel.textContent = machine.overheated ? 'OVERHEAT' : 'HEAT';
+    heatVal.textContent = `${Math.round(machine.temp)}°C`;
   }
 
   function getMultiplier() {
@@ -286,6 +299,9 @@
     machine.processing = false;
     machine.progress = 0;
     machine.flashTimer = 0;
+    machine.temp = 28;
+    machine.overheated = false;
+    machine.ventCooldown = 0;
     lives = 3;
     combo = 0;
     maxCombo = 1;
@@ -360,10 +376,25 @@
     setOverlay('gameover');
   }
 
+  function ventHeat() {
+    if (mode !== 'playing' || machine.ventCooldown > 0 || machine.temp <= 30) return;
+    machine.temp = Math.max(28, machine.temp - 22);
+    machine.ventCooldown = 0.6;
+    if (machine.overheated && machine.temp < 65) {
+      machine.overheated = false;
+      addPopup(machine.x, machine.y - 110, 'COOLED!', '#38bdf8');
+    } else {
+      addPopup(machine.x, machine.y - 102, 'STEAM VENT -22°C', '#67e8f9');
+    }
+    spawnParticles(machine.x, machine.y - 78, '#bae6fd', 14, 150);
+    audio.playCatch(3, false);
+    updateHUD();
+  }
+
   function tryInteractMachine() {
     if (mode !== 'playing') return false;
     const near = Math.abs(player.x - machine.x) < 115 && player.grounded;
-    if (!near || machine.processing || vaporCollected < VAPOR_COST) return false;
+    if (!near || machine.processing || machine.overheated || vaporCollected < VAPOR_COST) return false;
     vaporCollected -= VAPOR_COST;
     machine.processing = true;
     machine.progress = 0;
@@ -814,43 +845,87 @@
       }
     }
 
-    // Update interactive Alembic Machine
+    // Update interactive Alembic Machine & Temperature System
     if (machine.flashTimer > 0) machine.flashTimer = Math.max(0, machine.flashTimer - dt);
-    if (machine.processing) {
-      machine.progress += dt / machine.duration;
-      if (Math.random() < 0.38) {
+    if (machine.ventCooldown > 0) machine.ventCooldown = Math.max(0, machine.ventCooldown - dt);
+
+    if (machine.overheated) {
+      // Natural cooling while overheated
+      machine.temp = Math.max(28, machine.temp - 14 * dt);
+      if (Math.random() < 0.28) {
         particles.push({
-          x: machine.x + (Math.random() - 0.5) * 34,
+          x: machine.x + (Math.random() - 0.5) * 38,
           y: machine.y - 68,
-          vx: (Math.random() - 0.5) * 28,
-          vy: -45 - Math.random() * 45,
-          r: 2 + Math.random() * 2.8,
-          color: Math.random() > 0.4 ? '#67e8f9' : '#fde68a',
-          life: 0.45,
-          maxLife: 0.45,
+          vx: (Math.random() - 0.5) * 35,
+          vy: -55 - Math.random() * 40,
+          r: 2.5 + Math.random() * 2.5,
+          color: '#ef4444',
+          life: 0.4,
+          maxLife: 0.4,
         });
       }
-      if (machine.progress >= 1) {
-        machine.processing = false;
-        machine.progress = 0;
-        machine.flashTimer = 0.7;
-        elixirCount++;
-        const pts = 600 * getMultiplier();
-        score += pts;
-        distillGauge = Math.min(100, distillGauge + 25);
-        if (lives < 3) lives++;
-        audio.playCatalyst();
-        spawnParticles(machine.x, machine.y - 64, '#34d399', 26, 220);
-        addPopup(machine.x, machine.y - 118, `PURE ELIXIR +${pts}!`, '#34d399');
-        bannerText = 'ELIXIR DISTILLED!';
-        bannerTimer = 1.2;
-        if (score > bestScore) {
-          bestScore = Math.floor(score);
-          localStorage.setItem(STORAGE_KEY, String(bestScore));
-        }
-        checkStageProgression();
-        updateHUD();
+      if (machine.temp < 65) {
+        machine.overheated = false;
+        addPopup(machine.x, machine.y - 110, 'TEMP SAFE', '#38bdf8');
       }
+      updateHUD();
+    } else if (machine.processing) {
+      // Flask heats up while distilling
+      machine.temp = Math.min(120, machine.temp + 24 * dt);
+      if (machine.temp >= 100) {
+        machine.overheated = true;
+        audio.playDamage();
+        triggerShake(8, 0.3);
+        spawnParticles(machine.x, machine.y - 60, '#ef4444', 24, 210);
+        addPopup(machine.x, machine.y - 116, 'OVERHEATED! [C] VENT', '#ef4444');
+      } else {
+        const sweetSpot = machine.temp >= 65 && machine.temp <= 95;
+        const speedMult = sweetSpot ? 1.3 : 1.0;
+        machine.progress += (dt / machine.duration) * speedMult;
+        if (Math.random() < 0.38) {
+          particles.push({
+            x: machine.x + (Math.random() - 0.5) * 34,
+            y: machine.y - 68,
+            vx: (Math.random() - 0.5) * 28,
+            vy: -45 - Math.random() * 45,
+            r: 2 + Math.random() * 2.8,
+            color: sweetSpot ? '#fbbf24' : '#67e8f9',
+            life: 0.45,
+            maxLife: 0.45,
+          });
+        }
+        if (machine.progress >= 1) {
+          machine.processing = false;
+          machine.progress = 0;
+          machine.flashTimer = 0.7;
+          elixirCount++;
+          const tempBonus = sweetSpot ? 200 : 0;
+          const pts = (600 + tempBonus) * getMultiplier();
+          score += pts;
+          distillGauge = Math.min(100, distillGauge + 25);
+          if (lives < 3) lives++;
+          audio.playCatalyst();
+          spawnParticles(machine.x, machine.y - 64, '#34d399', 26, 220);
+          addPopup(
+            machine.x,
+            machine.y - 118,
+            sweetSpot ? `OPTIMAL ELIXIR +${pts}!` : `PURE ELIXIR +${pts}!`,
+            '#34d399'
+          );
+          bannerText = 'ELIXIR DISTILLED!';
+          bannerTimer = 1.2;
+          if (score > bestScore) {
+            bestScore = Math.floor(score);
+            localStorage.setItem(STORAGE_KEY, String(bestScore));
+          }
+          checkStageProgression();
+        }
+      }
+      updateHUD();
+    } else if (machine.temp > 28) {
+      // Natural ambient cooling when idle
+      machine.temp = Math.max(28, machine.temp - 10 * dt);
+      updateHUD();
     }
 
     // Update vapors & accurate collection detection (player body or held alembic)
@@ -1893,6 +1968,8 @@
       if (mode === 'playing' || mode === 'paused' || mode === 'gameover') {
         startGame(selectedStartStage);
       }
+    } else if (code === 'KeyC') {
+      if (mode === 'playing') ventHeat();
     } else if (code === 'KeyM') {
       audio.toggleMute();
       syncAudioButtons();
