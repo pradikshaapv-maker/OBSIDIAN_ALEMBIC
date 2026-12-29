@@ -29,6 +29,7 @@
   const hudScore = document.getElementById('hud-score');
   const hudBest = document.getElementById('hud-best');
   const hudStage = document.getElementById('hud-stage');
+  const hudVapor = document.getElementById('hud-vapor');
   const hudCombo = document.getElementById('hud-combo');
   const hudLives = document.getElementById('hud-lives');
   const hudGauge = document.getElementById('hud-gauge');
@@ -70,6 +71,7 @@
   let score = 0;
   let bestScore = Number(localStorage.getItem(STORAGE_KEY) || 0);
   let stage = 1;
+  let vaporCollected = 0;
   let lives = 3;
   let combo = 0;
   let maxCombo = 1;
@@ -167,6 +169,8 @@
   ];
 
   let drops = [];
+  let vapors = [];
+  let vaporSpawnTimer = 1.6;
   let particles = [];
   let popups = [];
 
@@ -190,6 +194,7 @@
     hudScore.textContent = Math.floor(score).toLocaleString();
     hudBest.textContent = Math.floor(bestScore).toLocaleString();
     hudStage.textContent = stage;
+    hudVapor.textContent = vaporCollected;
     const mult = getMultiplier();
     hudCombo.textContent = `x${mult}`;
 
@@ -244,6 +249,7 @@
   function resetGame(startStage = selectedStartStage) {
     score = 0;
     stage = startStage;
+    vaporCollected = 0;
     lives = 3;
     combo = 0;
     maxCombo = 1;
@@ -256,6 +262,8 @@
     bannerText = `STAGE ${stage}`;
     bannerTimer = 1.4;
     drops = [];
+    vapors = [];
+    vaporSpawnTimer = 1.1;
     particles = [];
     popups = [];
     player.x = WORLD_W / 2;
@@ -376,6 +384,24 @@
       magnetized: false,
       wobblePhase: Math.random() * Math.PI * 2,
     });
+  }
+
+  function spawnVapor() {
+    const minX = Math.max(80, camera.x - 100);
+    const maxX = Math.min(WORLD_W - 80, camera.x + W + 100);
+    const huePick = Math.random();
+    const color = huePick < 0.4 ? '#67e8f9' : huePick < 0.8 ? '#d8b4fe' : '#fde68a';
+    vapors.push({
+      x: minX + Math.random() * (maxX - minX),
+      y: GROUND_Y - 56 - Math.random() * 115,
+      baseY: 0,
+      vx: (Math.random() > 0.5 ? 1 : -1) * (28 + Math.random() * 26),
+      r: 12,
+      color,
+      phase: Math.random() * Math.PI * 2,
+      life: 11,
+    });
+    vapors[vapors.length - 1].baseY = vapors[vapors.length - 1].y;
   }
 
   function checkStageProgression() {
@@ -636,6 +662,58 @@
         }
         drops.splice(i, 1);
       }
+    }
+
+    // Spawner for collectible floating vapor wisps
+    vaporSpawnTimer -= dt;
+    if (vaporSpawnTimer <= 0 && vapors.length < 5) {
+      spawnVapor();
+      vaporSpawnTimer = 2.0 + Math.random() * 1.4;
+    }
+
+    // Update vapors & accurate collection detection (player body or held alembic)
+    for (let i = vapors.length - 1; i >= 0; i--) {
+      const v = vapors[i];
+      v.life -= dt;
+      v.x += v.vx * dt;
+      v.y = v.baseY + Math.sin(ambientTime * 3 + v.phase) * 14;
+      if (v.x < 60 || v.x > WORLD_W - 60) v.vx *= -1;
+
+      // Subtle glowing trail particle
+      if (Math.random() < 0.3) {
+        particles.push({
+          x: v.x + (Math.random() - 0.5) * 6,
+          y: v.y + (Math.random() - 0.5) * 6,
+          vx: (Math.random() - 0.5) * 18,
+          vy: -20 - Math.random() * 18,
+          r: 1.5 + Math.random() * 2,
+          color: v.color,
+          life: 0.35,
+          maxLife: 0.35,
+        });
+      }
+
+      const dAlembic = Math.hypot(v.x - player.catchX, v.y - player.catchY);
+      const dBody = Math.hypot(v.x - player.x, v.y - (player.y - 34));
+      if (dAlembic < 48 || dBody < 34) {
+        vaporCollected++;
+        const pts = 150 * getMultiplier();
+        score += pts;
+        distillGauge = Math.min(100, distillGauge + 14);
+        audio.playVaporCollect();
+        spawnParticles(v.x, v.y, v.color, 18, 175);
+        addPopup(v.x, v.y - 10, `VAPOR +${pts}`, v.color);
+        if (score > bestScore) {
+          bestScore = Math.floor(score);
+          localStorage.setItem(STORAGE_KEY, String(bestScore));
+        }
+        checkStageProgression();
+        updateHUD();
+        vapors.splice(i, 1);
+        continue;
+      }
+
+      if (v.life <= 0) vapors.splice(i, 1);
     }
 
     // Update particles
@@ -1287,6 +1365,37 @@
     }
 
     for (const d of drops) drawDrop(d);
+
+    // Draw collectible glowing vapor wisps
+    for (const v of vapors) {
+      const pulse = 0.8 + Math.sin(ambientTime * 5 + v.phase) * 0.2;
+      ctx.save();
+      ctx.translate(v.x, v.y);
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, v.r * 2.4 * pulse);
+      glow.addColorStop(0, v.color);
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, v.r * 2.4 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = v.color;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.arc(0, 0, v.r * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = v.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, v.r * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     drawVessel();
 
     // Particles
