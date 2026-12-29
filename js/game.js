@@ -79,7 +79,16 @@
 
   // Input state
   const keys = { left: false, right: false, jump: false };
+  let jumpBufferTimer = 0;
   let pointerTargetX = null;
+
+  function clearInputs() {
+    keys.left = false;
+    keys.right = false;
+    keys.jump = false;
+    jumpBufferTimer = 0;
+    pointerTargetX = null;
+  }
 
   // Player (Animated Alchemist carrying the Obsidian Alembic)
   const GROUND_Y = H - 58;
@@ -162,6 +171,7 @@
   }
 
   function showMenu(screen) {
+    clearInputs();
     mode = screen === 'title' ? 'title' : screen;
     setOverlay(screen);
   }
@@ -259,6 +269,7 @@
 
   function startGame(startStage = selectedStartStage) {
     audio.ensureContext();
+    clearInputs();
     selectedStartStage = startStage;
     resetGame(startStage);
     mode = 'playing';
@@ -267,9 +278,11 @@
 
   function togglePause() {
     if (mode === 'playing') {
+      clearInputs();
       mode = 'paused';
       setOverlay('paused');
     } else if (mode === 'paused') {
+      clearInputs();
       mode = 'playing';
       setOverlay(null);
       lastFrame = performance.now();
@@ -430,10 +443,12 @@
       player.vx = Math.min(0, player.vx);
     }
 
-    // Jumping & Gravity
-    if (keys.jump && player.grounded) {
+    // Jumping & Gravity (with responsive jump buffer)
+    if (jumpBufferTimer > 0) jumpBufferTimer = Math.max(0, jumpBufferTimer - dt);
+    if ((keys.jump || jumpBufferTimer > 0) && player.grounded) {
       player.vy = player.jumpForce;
       player.grounded = false;
+      jumpBufferTimer = 0;
       player.squashX = 0.82;
       player.squashY = 1.2;
       spawnParticles(player.x, GROUND_Y, '#e8b95b', 7, 90);
@@ -1287,33 +1302,51 @@
   // Event listeners
   window.addEventListener('keydown', (e) => {
     const code = e.code;
+    if (
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight' ||
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'Space'
+    ) {
+      e.preventDefault();
+    }
+
     if (code === 'ArrowLeft' || code === 'KeyA') keys.left = true;
     if (code === 'ArrowRight' || code === 'KeyD') keys.right = true;
     if (code === 'ArrowUp' || code === 'KeyW') {
-      e.preventDefault();
       keys.jump = true;
+      if (!e.repeat && mode === 'playing') jumpBufferTimer = 0.14;
     }
 
-    if (code === 'Space') {
-      e.preventDefault();
+    // Ignore key-repeat for single-shot actions
+    if (e.repeat) return;
+
+    if (code === 'Space' || code === 'KeyE') {
       if (mode === 'title' || mode === 'gameover') {
-        startGame();
+        startGame(selectedStartStage);
       } else if (mode === 'playing') {
         triggerPulse();
       }
     } else if (code === 'Enter') {
       if (mode === 'title' || mode === 'gameover') {
-        startGame();
+        startGame(selectedStartStage);
       } else if (mode === 'paused') {
         togglePause();
       }
     } else if (code === 'KeyP' || code === 'Escape') {
       if (mode === 'playing' || mode === 'paused') {
         togglePause();
+      } else if (mode !== 'title') {
+        showMenu('title');
+      }
+    } else if (code === 'KeyR') {
+      if (mode === 'playing' || mode === 'paused' || mode === 'gameover') {
+        startGame(selectedStartStage);
       }
     } else if (code === 'KeyM') {
-      const muted = audio.toggleMute();
-      btnMute.textContent = muted ? 'SFX: OFF' : 'SFX: ON';
+      audio.toggleMute();
+      syncAudioButtons();
     }
   });
 
@@ -1321,6 +1354,12 @@
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
     if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
     if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.jump = false;
+  });
+
+  // Prevent stuck keys when switching tabs or losing focus
+  window.addEventListener('blur', clearInputs);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearInputs();
   });
 
   function updatePointer(clientX) {
