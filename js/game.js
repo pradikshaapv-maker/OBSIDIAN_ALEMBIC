@@ -187,6 +187,18 @@
   let particles = [];
   let popups = [];
 
+  // Positive (+) and Negative (-) Polarity Blocks
+  let polarityBlocks = [];
+  function resetPolarityBlocks() {
+    polarityBlocks = [
+      { id: 0, x: 340, vx: 0, size: 36, polarity: 1, connected: false, pulse: 0 },
+      { id: 1, x: 520, vx: 0, size: 36, polarity: -1, connected: false, pulse: 0 },
+      { id: 2, x: 1080, vx: 0, size: 36, polarity: -1, connected: false, pulse: 0 },
+      { id: 3, x: 1260, vx: 0, size: 36, polarity: 1, connected: false, pulse: 0 },
+    ];
+  }
+  resetPolarityBlocks();
+
   function setOverlay(target) {
     overlayStart.classList.toggle('hidden', target !== 'title');
     overlayLevels.classList.toggle('hidden', target !== 'levels');
@@ -284,6 +296,7 @@
     vaporSpawnTimer = 1.1;
     particles = [];
     popups = [];
+    resetPolarityBlocks();
     player.x = WORLD_W / 2;
     player.y = GROUND_Y;
     player.vx = 0;
@@ -701,6 +714,64 @@
     if (vaporSpawnTimer <= 0 && vapors.length < 5) {
       spawnVapor();
       vaporSpawnTimer = 2.0 + Math.random() * 1.4;
+    }
+
+    // Update polarity blocks (player push, opposite attraction, same repulsion)
+    for (const b of polarityBlocks) {
+      b.vx *= Math.pow(0.02, dt);
+      if (player.grounded && Math.abs(player.x - b.x) < b.size * 0.5 + 18) {
+        const pushDir = Math.sign(b.x - player.x) || player.facing;
+        if (Math.abs(player.vx) > 20 && pushDir === Math.sign(player.vx)) {
+          b.vx = player.vx * 0.85;
+        }
+      }
+      b.x += b.vx * dt;
+      b.x = Math.max(40, Math.min(WORLD_W - 40, b.x));
+    }
+
+    for (let i = 0; i < polarityBlocks.length; i++) {
+      for (let j = i + 1; j < polarityBlocks.length; j++) {
+        const a = polarityBlocks[i];
+        const b = polarityBlocks[j];
+        const dx = b.x - a.x;
+        const dist = Math.abs(dx) || 1;
+        const dir = dx >= 0 ? 1 : -1;
+        const touchDist = (a.size + b.size) * 0.5 + 2;
+
+        if (a.polarity !== b.polarity) {
+          // Opposite polarity: attract and connect
+          if (dist < 150 && dist > touchDist) {
+            const pull = 120 * dt;
+            if (!a.connected) a.x += dir * pull;
+            if (!b.connected) b.x -= dir * pull;
+          } else if (dist <= touchDist + 4) {
+            if (!a.connected || !b.connected) {
+              a.connected = true;
+              b.connected = true;
+              a.vx = 0;
+              b.vx = 0;
+              const midX = (a.x + b.x) * 0.5;
+              const pts = 400 * getMultiplier();
+              score += pts;
+              distillGauge = Math.min(100, distillGauge + 20);
+              audio.playStageUp();
+              spawnParticles(midX, GROUND_Y - 22, '#e8b95b', 20, 190);
+              addPopup(midX, GROUND_Y - 64, `POLARITY LINKED +${pts}`, '#fde68a');
+              if (score > bestScore) {
+                bestScore = Math.floor(score);
+                localStorage.setItem(STORAGE_KEY, String(bestScore));
+              }
+              checkStageProgression();
+              updateHUD();
+            }
+          }
+        } else if (dist < 96) {
+          // Same polarity: repel apart
+          const push = (96 - dist) * 2.2 * dt;
+          a.vx -= dir * push * 18;
+          b.vx += dir * push * 18;
+        }
+      }
     }
 
     // Update interactive Alembic Machine
@@ -1494,6 +1565,71 @@
     ctx.restore();
   }
 
+  function drawPolarityBlocks() {
+    // Draw magnetic arcs between close opposite-polarity blocks & conduits for connected pairs
+    for (let i = 0; i < polarityBlocks.length; i++) {
+      for (let j = i + 1; j < polarityBlocks.length; j++) {
+        const a = polarityBlocks[i];
+        const b = polarityBlocks[j];
+        if (a.polarity === b.polarity) continue;
+        const dist = Math.abs(b.x - a.x);
+        if (dist < 150) {
+          ctx.save();
+          const midX = (a.x + b.x) * 0.5;
+          if (a.connected && b.connected && dist < 56) {
+            // Vertical arcane energy conduit to overhead crucible
+            const beam = ctx.createLinearGradient(midX - 14, 0, midX + 14, 0);
+            beam.addColorStop(0, 'rgba(34,211,238,0)');
+            beam.addColorStop(0.5, 'rgba(253,230,138,0.45)');
+            beam.addColorStop(1, 'rgba(34,211,238,0)');
+            ctx.fillStyle = beam;
+            ctx.fillRect(midX - 14, 16, 28, GROUND_Y - 16);
+          } else {
+            ctx.strokeStyle = 'rgba(253, 230, 138, 0.72)';
+            ctx.lineWidth = 2.5;
+            ctx.shadowColor = '#22d3ee';
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.moveTo(a.x, GROUND_Y - 18);
+            ctx.lineTo(midX, GROUND_Y - 22 + Math.sin(ambientTime * 22) * 6);
+            ctx.lineTo(b.x, GROUND_Y - 18);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+    }
+
+    // Draw each block with 3D bevel & polarity symbol
+    for (const b of polarityBlocks) {
+      const half = b.size * 0.5;
+      const isPos = b.polarity > 0;
+      const main = isPos ? '#f5b841' : '#22d3ee';
+      const dark = isPos ? '#7c4a0a' : '#0e4c63';
+
+      ctx.save();
+      ctx.translate(b.x, GROUND_Y - half);
+      ctx.fillStyle = dark;
+      ctx.beginPath();
+      ctx.roundRect(-half, -half, b.size, b.size, 7);
+      ctx.fill();
+
+      ctx.strokeStyle = b.connected ? '#34d399' : main;
+      ctx.lineWidth = b.connected ? 3 : 2.2;
+      ctx.shadowColor = b.connected ? '#34d399' : main;
+      ctx.shadowBlur = b.connected ? 14 : 8;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 22px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isPos ? '+' : '−', 0, 1);
+      ctx.restore();
+    }
+  }
+
   function render() {
     ctx.save();
     if (shakeTime > 0) {
@@ -1509,6 +1645,7 @@
     ctx.translate(-camera.x, 0);
 
     drawAlembicMachine();
+    drawPolarityBlocks();
 
     // Pulse wave ring
     if (pulseWave) {
